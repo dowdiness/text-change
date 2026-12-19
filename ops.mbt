@@ -155,7 +155,7 @@ pub fn ChangeSet::compose(
   if next.is_empty() {
     return self
   }
-  let builder = SectionBuilder::new(
+  let builder = SectionBuilder(
     capacity=self.parts.length() + next.parts.length(),
   )
   let mut idx = 0
