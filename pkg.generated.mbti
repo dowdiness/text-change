@@ -1,0 +1,112 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "dowdiness/text_change"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ChangeError {
+  InvalidLength
+  OutOfBounds(start~ : Int32, end~ : Int32, old_length~ : Int32)
+  Overlapping(index~ : Int32)
+  DuplicateInsertion(offset~ : Int32)
+  InvalidText
+  LengthMismatch(expected~ : Int32, actual~ : Int32)
+  InvalidBoundary(offset~ : Int32)
+}
+pub fn ChangeError::equal(Self, Self) -> Bool
+pub fn ChangeError::not_equal(Self, Self) -> Bool
+pub fn ChangeError::to_repr(Self) -> @debug.Repr
+pub impl Show for ChangeError
+
+// Types and methods
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum Bias {
+  Before
+  After
+}
+pub fn Bias::compare(Self, Self) -> Int32
+pub fn Bias::equal(Self, Self) -> Bool
+pub fn Bias::ge(Self, Self) -> Bool
+pub fn Bias::gt(Self, Self) -> Bool
+pub fn Bias::hash(Self) -> Int32
+pub fn Bias::hash_combine(Self, Hasher) -> Unit
+pub fn Bias::le(Self, Self) -> Bool
+pub fn Bias::lt(Self, Self) -> Bool
+pub fn Bias::not_equal(Self, Self) -> Bool
+pub fn Bias::to_repr(Self) -> @debug.Repr
+pub impl Default for Bias
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct ChangeSet {
+  old_length : Int32
+  new_length : Int32
+  sections : ReadOnlyArray[Section]
+}
+pub fn ChangeSet::ChangeSet(old_length~ : Int32, edits~ : ArrayView[Edit]) -> Self raise ChangeError
+pub fn ChangeSet::apply(Self, StringView) -> String raise ChangeError
+pub fn ChangeSet::compose(Self, Self) -> Self raise ChangeError
+pub fn ChangeSet::delete(old_length~ : Int32, start~ : Int32, end~ : Int32) -> Self raise ChangeError
+pub fn ChangeSet::empty(Int32) -> Self raise ChangeError
+pub fn ChangeSet::equal(Self, Self) -> Bool
+pub fn ChangeSet::from_sections(ArrayView[Section]) -> Self raise ChangeError
+pub fn ChangeSet::hash(Self) -> Int32
+pub fn ChangeSet::hash_combine(Self, Hasher) -> Unit
+pub fn ChangeSet::insert(old_length~ : Int32, at~ : Int32, text~ : String) -> Self raise ChangeError
+pub fn ChangeSet::invert(Self, StringView) -> Self raise ChangeError
+pub fn ChangeSet::is_empty(Self) -> Bool
+pub fn ChangeSet::iter(Self) -> Iter[Edit]
+pub fn ChangeSet::not_equal(Self, Self) -> Bool
+pub fn ChangeSet::overlaps(Self, Int32, Int32) -> Bool raise ChangeError
+pub fn ChangeSet::project_offset(Self, Int32, bias? : Bias) -> Int32 raise ChangeError
+pub fn ChangeSet::project_range(Self, Int32, Int32, start_bias? : Bias, end_bias? : Bias) -> (Int32, Int32) raise ChangeError
+pub fn ChangeSet::replace(old_length~ : Int32, start~ : Int32, end~ : Int32, text~ : String) -> Self raise ChangeError
+pub fn ChangeSet::replace_all(old_length~ : Int32, text~ : String) -> Self raise ChangeError
+pub fn ChangeSet::to_repr(Self) -> @debug.Repr
+pub fn ChangeSet::touches(Self, Int32, Int32) -> Bool raise ChangeError
+pub impl Show for ChangeSet
+pub impl @json.FromJson for ChangeSet
+pub impl @json.ToJson for ChangeSet
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct Edit {
+  start : Int32
+  end : Int32
+  text : String
+}
+pub fn Edit::compare(Self, Self) -> Int32
+pub fn Edit::deleted_length(Self) -> Int32
+pub fn Edit::equal(Self, Self) -> Bool
+pub fn Edit::ge(Self, Self) -> Bool
+pub fn Edit::gt(Self, Self) -> Bool
+pub fn Edit::hash(Self) -> Int32
+pub fn Edit::hash_combine(Self, Hasher) -> Unit
+pub fn Edit::is_noop(Self) -> Bool
+pub fn Edit::le(Self, Self) -> Bool
+pub fn Edit::lt(Self, Self) -> Bool
+pub fn Edit::not_equal(Self, Self) -> Bool
+pub fn Edit::to_repr(Self) -> @debug.Repr
+pub impl @json.FromJson for Edit
+pub impl @json.ToJson for Edit
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum Section {
+  Keep(Int32)
+  Replace(Int32, String)
+}
+pub fn Section::equal(Self, Self) -> Bool
+pub fn Section::hash(Self) -> Int32
+pub fn Section::hash_combine(Self, Hasher) -> Unit
+pub fn Section::not_equal(Self, Self) -> Bool
+pub fn Section::to_repr(Self) -> @debug.Repr
+pub impl @json.FromJson for Section
+pub impl @json.ToJson for Section
+
+// Type aliases
+
+// Traits
