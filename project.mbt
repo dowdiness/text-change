@@ -9,6 +9,63 @@
 /// - For a replacement `[s, e)` (`s < e`), `s` maps to the start of the
 ///   replacement, `e` maps to its end, and any offset strictly inside `(s, e)`
 ///   snaps to the start (`Before`) or end (`After`) of the replacement.
+fn ChangeSet::project_from(
+  self : ChangeSet,
+  start_idx : Int32,
+  start_old : Int32,
+  start_new : Int32,
+  offset : Int32,
+  bias : Bias,
+) -> (Int32, Int32, Int32, Int32) {
+  let len = self.parts.length()
+  for idx = start_idx, old_pos = start_old, new_pos = start_new; idx < len; {
+    match self.parts.unsafe_get(idx) {
+      Keep(n) => {
+        let old_end = old_pos + n
+        if offset < old_end || (offset == old_end && bias is Before) {
+          return (new_pos + (offset - old_pos), idx, old_pos, new_pos)
+        }
+        continue idx + 1, old_end, new_pos + n
+      }
+      Delete(del) => {
+        let old_end = old_pos + del
+        if offset < old_end {
+          return (new_pos, idx, old_pos, new_pos)
+        }
+        continue idx + 1, old_end, new_pos
+      }
+      Replace(del, text) => {
+        let old_end = old_pos + del
+        let new_end = new_pos + text.length()
+        if del == 0 {
+          if offset == old_pos {
+            let projected = match bias {
+              Before => new_pos
+              After => new_end
+            }
+            return (projected, idx, old_pos, new_pos)
+          }
+        } else {
+          if offset == old_pos {
+            return (new_pos, idx, old_pos, new_pos)
+          }
+          if offset < old_end {
+            let projected = match bias {
+              Before => new_pos
+              After => new_end
+            }
+            return (projected, idx, old_pos, new_pos)
+          }
+        }
+        continue idx + 1, old_end, new_end
+      }
+    }
+  } nobreak {
+    (new_pos, len, old_pos, new_pos)
+  }
+}
+
+///|
 pub fn ChangeSet::project_offset(
   self : ChangeSet,
   offset : Int32,
@@ -17,52 +74,7 @@ pub fn ChangeSet::project_offset(
   if offset < 0 || offset > self.old_length {
     raise OutOfBounds(start=offset, end=offset, old_length=self.old_length)
   }
-  for part in self.parts; old_pos = 0, new_pos = 0 {
-    match part {
-      Keep(n) => {
-        let old_end = old_pos + n
-        if offset < old_end || (offset == old_end && bias is Before) {
-          return new_pos + (offset - old_pos)
-        }
-        continue old_end, new_pos + n
-      }
-      Delete(del) => {
-        let old_end = old_pos + del
-        if offset == old_pos {
-          return new_pos
-        }
-        if offset < old_end {
-          return new_pos
-        }
-        continue old_end, new_pos
-      }
-      Replace(del, text) => {
-        let old_end = old_pos + del
-        let new_end = new_pos + text.length()
-        if del == 0 {
-          if offset == old_pos {
-            return match bias {
-              Before => new_pos
-              After => new_end
-            }
-          }
-        } else {
-          if offset == old_pos {
-            return new_pos
-          }
-          if offset < old_end {
-            return match bias {
-              Before => new_pos
-              After => new_end
-            }
-          }
-        }
-        continue old_end, new_end
-      }
-    }
-  } nobreak {
-    new_pos
-  }
+  self.project_from(0, 0, 0, offset, bias).0
 }
 
 ///|
@@ -81,8 +93,12 @@ pub fn ChangeSet::project_range(
   if start < 0 || end < start || end > self.old_length {
     raise OutOfBounds(start~, end~, old_length=self.old_length)
   }
-  let projected_start = self.project_offset(start, bias=start_bias)
-  let projected_end = self.project_offset(end, bias=end_bias)
+  let (projected_start, idx, old_pos, new_pos) = self.project_from(
+    0, 0, 0, start, start_bias,
+  )
+  let (projected_end, _, _, _) = self.project_from(
+    idx, old_pos, new_pos, end, end_bias,
+  )
   if projected_end < projected_start {
     (projected_start, projected_start)
   } else {

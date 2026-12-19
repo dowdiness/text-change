@@ -24,6 +24,9 @@ pub fn ChangeSet::apply(
   if self.is_empty() {
     return source.to_owned()
   }
+  if self.new_length == 0 {
+    return ""
+  }
   if self.parts is [Replace(_, rope)] {
     return rope.to_string()
   }

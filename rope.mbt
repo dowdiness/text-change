@@ -363,10 +363,18 @@ impl Eq for InsertText with fn equal(self, other) -> Bool {
 ///|
 impl Hash for InsertText with fn hash_combine(self, hasher) {
   hasher.combine(self.length())
-  let stack : Array[InsertText] = [self]
-  while next_leaf(stack) is Some((str, start, end)) {
-    for i = start; i < end; i = i + 1 {
-      hasher.combine(str.unsafe_get(i).to_int())
+  match self {
+    Leaf(str, start, end) =>
+      for i = start; i < end; i = i + 1 {
+        hasher.combine(str.unsafe_get(i).to_int())
+      }
+    _ => {
+      let stack : Array[InsertText] = [self]
+      while next_leaf(stack) is Some((str, start, end)) {
+        for i = start; i < end; i = i + 1 {
+          hasher.combine(str.unsafe_get(i).to_int())
+        }
+      }
     }
   }
 }
