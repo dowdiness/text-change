@@ -4,16 +4,14 @@ fn is_well_formed_utf16(text : String) -> Bool {
   let mut index = 0
   while index < len {
     let unit = text.unsafe_get(index)
-    if unit.is_leading_surrogate() {
-      if index + 1 >= len {
+    if (unit.to_int() & 0xF800) == 0xD800 {
+      if !unit.is_leading_surrogate() || index + 1 >= len {
         return false
       }
       if !text.unsafe_get(index + 1).is_trailing_surrogate() {
         return false
       }
       index += 2
-    } else if unit.is_trailing_surrogate() {
-      return false
     } else {
       index += 1
     }
@@ -48,7 +46,10 @@ fn SectionBuilder::new(capacity~ : Int32 = 0) -> SectionBuilder {
 ///|
 fn SectionBuilder::flush_replace(self : SectionBuilder) -> Unit {
   if self.replacing {
-    self.parts.push(Replace(self.deleted, self.inserted))
+    match self.inserted {
+      Some(rope) => self.parts.push(Replace(self.deleted, rope))
+      None => self.parts.push(Delete(self.deleted))
+    }
     self.deleted = 0
     self.inserted = None
     self.replacing = false
@@ -83,7 +84,10 @@ fn SectionBuilder::push_replace(
   deleted : Int32,
   text : InsertText?,
 ) -> Unit raise ChangeError {
-  let new_step = opt_text_length(text)
+  let new_step = match text {
+    Some(rope) => rope.length()
+    None => 0
+  }
   if deleted < 0 ||
     self.old_length > @int.MAX_VALUE - deleted ||
     self.new_length > @int.MAX_VALUE - new_step {
@@ -372,11 +376,17 @@ pub fn ChangeSet::iter(self : ChangeSet) -> Iter[Edit] {
       idx += 1
       match part {
         Keep(n) => cursor += n
+        Delete(n) => {
+          let start = cursor
+          let end = cursor + n
+          cursor = end
+          return Some({ start, end, text: "", })
+        }
         Replace(n, text) => {
           let start = cursor
           let end = cursor + n
           cursor = end
-          return Some({ start, end, text: opt_text_to_string(text), })
+          return Some({ start, end, text: text.to_string(), })
         }
       }
     }

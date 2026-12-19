@@ -26,9 +26,19 @@ pub fn ChangeSet::project_offset(
         }
         continue old_end, new_pos + n
       }
+      Delete(del) => {
+        let old_end = old_pos + del
+        if offset == old_pos {
+          return new_pos
+        }
+        if offset < old_end {
+          return new_pos
+        }
+        continue old_end, new_pos
+      }
       Replace(del, text) => {
         let old_end = old_pos + del
-        let new_end = new_pos + opt_text_length(text)
+        let new_end = new_pos + text.length()
         if del == 0 {
           if offset == old_pos {
             return match bias {
@@ -99,7 +109,7 @@ pub fn ChangeSet::overlaps(
   for part in self.parts; cursor = 0 {
     match part {
       Keep(n) => continue cursor + n
-      Replace(del, _) => {
+      Delete(del) | Replace(del, _) => {
         let r_start = cursor
         let r_end = cursor + del
         let hit = if del == 0 {
@@ -134,7 +144,7 @@ pub fn ChangeSet::touches(
   for part in self.parts; cursor = 0 {
     match part {
       Keep(n) => continue cursor + n
-      Replace(del, _) => {
+      Delete(del) | Replace(del, _) => {
         let r_start = cursor
         let r_end = cursor + del
         if r_start <= end && start <= r_end {

@@ -10,23 +10,8 @@ pub(all) enum Section {
 #derive(Eq, Hash)
 priv enum InternalSection {
   Keep(Int32)
-  Replace(Int32, InsertText?)
-}
-
-///|
-fn opt_text_length(text : InsertText?) -> Int32 {
-  match text {
-    Some(rope) => rope.length()
-    None => 0
-  }
-}
-
-///|
-fn opt_text_to_string(text : InsertText?) -> String {
-  match text {
-    Some(rope) => rope.to_string()
-    None => ""
-  }
+  Delete(Int32)
+  Replace(Int32, InsertText)
 }
 
 ///|
@@ -127,7 +112,8 @@ pub fn ChangeSet::sections(self : ChangeSet) -> ReadOnlyArray[Section] {
     Array::makei(self.parts.length(), i => {
       match self.parts[i] {
         Keep(n) => Section::Keep(n)
-        Replace(n, text) => Section::Replace(n, opt_text_to_string(text))
+        Delete(n) => Section::Replace(n, "")
+        Replace(n, text) => Section::Replace(n, text.to_string())
       }
     }),
   )
@@ -151,9 +137,10 @@ pub impl Show for ChangeSet with fn output(self, logger) {
     }
     match part {
       Keep(n) => logger.write_string("Keep(\{n})")
+      Delete(n) => logger.write_string("Replace(\{n}, \"\")")
       Replace(n, text) => {
         logger.write_string("Replace(\{n}, ")
-        Show::output(opt_text_to_string(text), logger)
+        Show::output(text.to_string(), logger)
         logger.write_string(")")
       }
     }
@@ -239,8 +226,9 @@ pub impl @json.ToJson for ChangeSet with fn to_json(self) -> Json {
   let sections : Array[Json] = Array::makei(self.parts.length(), i => {
     match self.parts[i] {
       Keep(n) => @json.ToJson::to_json(Section::Keep(n))
+      Delete(n) => @json.ToJson::to_json(Section::Replace(n, ""))
       Replace(n, text) =>
-        @json.ToJson::to_json(Section::Replace(n, opt_text_to_string(text)))
+        @json.ToJson::to_json(Section::Replace(n, text.to_string()))
     }
   })
   { "sections": Json::array(sections) }
