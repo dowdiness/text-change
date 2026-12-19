@@ -107,6 +107,7 @@ fn normalize_sections(
 
 ///|
 /// Construct a normalized `ChangeSet` from left-to-right `Keep` / `Replace` sections.
+/// Adjacent insertions concatenate in stream order. No source boundaries are checked.
 pub fn ChangeSet::from_sections(
   sections : ArrayView[Section],
 ) -> ChangeSet raise ChangeError {
@@ -228,9 +229,29 @@ fn build_from_sorted_edits(
 /// insertions at the same offset are rejected before section normalization.
 /// A pure insertion at offset `p` may accompany one replacement starting at
 /// `p`; the insertion is applied first.
+/// Both endpoints are checked before filtering no-ops or merging neighbors.
 pub fn ChangeSet::ChangeSet(
+  source~ : StringView,
+  edits~ : ArrayView[Edit],
+) -> ChangeSet raise ChangeError {
+  build_edits(source.length(), edits, Some(source))
+}
+
+///|
+/// Same edit ordering as the primary constructor, without source checks.
+/// Only surviving boundaries can be checked by apply or invert.
+pub fn ChangeSet::without_source(
   old_length~ : Int32,
   edits~ : ArrayView[Edit],
+) -> ChangeSet raise ChangeError {
+  build_edits(old_length, edits, None)
+}
+
+///|
+fn build_edits(
+  old_length : Int32,
+  edits : ArrayView[Edit],
+  source : StringView?,
 ) -> ChangeSet raise ChangeError {
   if old_length < 0 {
     raise InvalidLength
@@ -239,6 +260,14 @@ pub fn ChangeSet::ChangeSet(
   for edit in edits {
     if edit.start < 0 || edit.end < edit.start || edit.end > old_length {
       raise OutOfBounds(start=edit.start, end=edit.end, old_length~)
+    }
+    if source is Some(view) {
+      guard is_valid_utf16_boundary(view, edit.start) else {
+        raise InvalidBoundary(offset=edit.start)
+      }
+      guard is_valid_utf16_boundary(view, edit.end) else {
+        raise InvalidBoundary(offset=edit.end)
+      }
     }
     if !is_well_formed_utf16(edit.text) {
       raise InvalidText

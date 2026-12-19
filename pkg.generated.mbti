@@ -48,7 +48,7 @@ pub struct ChangeSet {
   new_length : Int32
   sections : ReadOnlyArray[Section]
 }
-pub fn ChangeSet::ChangeSet(old_length~ : Int32, edits~ : ArrayView[Edit]) -> Self raise ChangeError
+pub fn ChangeSet::ChangeSet(source~ : StringView, edits~ : ArrayView[Edit]) -> Self raise ChangeError
 pub fn ChangeSet::apply(Self, StringView) -> String raise ChangeError
 pub fn ChangeSet::compose(Self, Self) -> Self raise ChangeError
 pub fn ChangeSet::delete(old_length~ : Int32, start~ : Int32, end~ : Int32) -> Self raise ChangeError
@@ -69,6 +69,7 @@ pub fn ChangeSet::replace(old_length~ : Int32, start~ : Int32, end~ : Int32, tex
 pub fn ChangeSet::replace_all(old_length~ : Int32, text~ : String) -> Self raise ChangeError
 pub fn ChangeSet::to_repr(Self) -> @debug.Repr
 pub fn ChangeSet::touches(Self, Int32, Int32) -> Bool raise ChangeError
+pub fn ChangeSet::without_source(old_length~ : Int32, edits~ : ArrayView[Edit]) -> Self raise ChangeError
 pub impl Show for ChangeSet
 pub impl @json.FromJson for ChangeSet
 pub impl @json.ToJson for ChangeSet

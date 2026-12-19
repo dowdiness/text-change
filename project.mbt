@@ -56,8 +56,8 @@ pub fn ChangeSet::project_offset(
 /// Project a half-open UTF-16 range `[start, end)` from the old document into the new document.
 ///
 /// Defaults to `start_bias=After` and `end_bias=Before` so adjacent insertions
-/// outside the range do not expand it, while replacements covering `[start, end)`
-/// track the replacement span cleanly.
+/// outside the range do not expand it. Endpoints inside a normalized
+/// replacement snap inward. If they cross, collapse at the projected start.
 pub fn ChangeSet::project_range(
   self : ChangeSet,
   start : Int32,

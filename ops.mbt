@@ -122,6 +122,10 @@ fn ChangePiece::length(self : ChangePiece) -> Int32 {
 ///|
 /// Compose `self` (`A -> B`) followed by `next` (`B -> C`) into `A -> C`.
 ///
+/// For valid sequential applications, the resulting text is identical.
+/// Merging adjacent replacements can erase position boundaries. Project
+/// through each change in order to track historical positions.
+///
 /// Walks section boundaries without scanning unchanged text, and uses
 /// zero-copy `StringView` slicing with strict UTF-16 surrogate boundary checks.
 pub fn ChangeSet::compose(

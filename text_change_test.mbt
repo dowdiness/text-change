@@ -44,7 +44,7 @@ test "single-edit constructors and apply" {
 ///|
 test "ChangeSet sorts unsorted edits, merges adjacent edits, and filters noops" {
   let src = "abcdef"
-  let cs = @text_change.ChangeSet(old_length=src.length(), edits=[
+  let cs = @text_change.ChangeSet(source=src, edits=[
     { start: 4, end: 6, text: "EF", },
     { start: 2, end: 2, text: "", },
     { start: 0, end: 2, text: "AB", },
@@ -56,7 +56,9 @@ test "ChangeSet sorts unsorted edits, merges adjacent edits, and filters noops" 
 
   // Out-of-bounds noop is still rejected.
   let bad : Result[@text_change.ChangeSet, @text_change.ChangeError] = Ok(
-    @text_change.ChangeSet(old_length=4, edits=[{ start: 5, end: 5, text: "", }]),
+    @text_change.ChangeSet::without_source(old_length=4, edits=[
+      { start: 5, end: 5, text: "", },
+    ]),
   ) catch {
     err => Err(err)
   }
@@ -69,7 +71,7 @@ test "ChangeSet sorts unsorted edits, merges adjacent edits, and filters noops" 
 ///|
 test "ChangeSet rejects duplicate insertions, overlaps, and malformed UTF-16" {
   let dup : Result[@text_change.ChangeSet, @text_change.ChangeError] = Ok(
-    @text_change.ChangeSet(old_length=5, edits=[
+    @text_change.ChangeSet::without_source(old_length=5, edits=[
       { start: 2, end: 2, text: "a", },
       { start: 2, end: 2, text: "b", },
     ]),
@@ -79,7 +81,7 @@ test "ChangeSet rejects duplicate insertions, overlaps, and malformed UTF-16" {
   assert_eq(dup, Err(@text_change.ChangeError::DuplicateInsertion(offset=2)))
 
   let overlap : Result[@text_change.ChangeSet, @text_change.ChangeError] = Ok(
-    @text_change.ChangeSet(old_length=5, edits=[
+    @text_change.ChangeSet::without_source(old_length=5, edits=[
       { start: 1, end: 4, text: "x", },
       { start: 3, end: 5, text: "y", },
     ]),
@@ -136,7 +138,7 @@ test "apply and compose detect UTF-16 surrogate pair splits" {
 
 ///|
 test "unsorted construction and iter" {
-  let cs = @text_change.ChangeSet(old_length=11, edits=[
+  let cs = @text_change.ChangeSet::without_source(old_length=11, edits=[
     { start: 6, end: 11, text: "world", },
     { start: 0, end: 5, text: "hello", },
   ])
@@ -157,7 +159,7 @@ test "unsorted construction and iter" {
 test "project_offset, project_range, overlaps, and touches" {
   let src = "osc = 440Hz"
   // Insert "// " before, and ";" after "440Hz"
-  let cs = @text_change.ChangeSet(old_length=src.length(), edits=[
+  let cs = @text_change.ChangeSet(source=src, edits=[
     { start: 6, end: 6, text: "/* */", },
     { start: 11, end: 11, text: ";", },
   ])
@@ -188,7 +190,7 @@ test "project_offset, project_range, overlaps, and touches" {
 
 ///|
 test "JSON round-trip, Show, Hash, and Default" {
-  let cs = @text_change.ChangeSet(old_length=10, edits=[
+  let cs = @text_change.ChangeSet::without_source(old_length=10, edits=[
     { start: 2, end: 5, text: "xyz", },
     { start: 8, end: 8, text: "!", },
   ])
@@ -271,7 +273,7 @@ fn valid_boundaries(s : String) -> Array[Int32] {
 fn random_change_set(
   state : Ref[UInt32],
   source : String,
-) -> @text_change.ChangeSet raise @text_change.ChangeError {
+) -> @text_change.ChangeSet raise {
   let bounds = valid_boundaries(source)
   let sections : Array[@text_change.Section] = []
   let mut bi = 0
@@ -291,13 +293,37 @@ fn random_change_set(
   if rand_int(state, 2) == 0 {
     sections.push(Replace(0, random_string(state, 2)))
   }
-  @text_change.ChangeSet::from_sections(sections[:])
+  let cs = @text_change.ChangeSet::from_sections(sections[:])
+  let mut pos = 0
+  let edits : Array[@text_change.Edit] = []
+  for section in sections {
+    match section {
+      Keep(n) => pos += n
+      Replace(n, text) => {
+        edits.push({ start: pos, end: pos + n, text, })
+        pos += n
+      }
+    }
+  }
+  let mut expected = source
+  let edits = edits.rev()
+  for e in edits {
+    expected = expected[:e.start].to_owned() +
+      e.text +
+      expected[e.end:].to_owned()
+  }
+  let rebuilt = @text_change.ChangeSet(source~, edits=edits[:])
+  assert_eq(rebuilt, cs)
+  assert_eq(Hash::hash(rebuilt), Hash::hash(cs))
+  assert_eq(@text_change.ChangeSet::from_sections(cs.sections[:]), cs)
+  assert_eq(cs.apply(source), expected)
+  cs
 }
 
 ///|
 test "algebraic axioms: identity, associativity, apply, invert, and projection law" {
   let rng : Ref[UInt32] = { val: 0xC0FFEE42U, }
-  for _ in 0..<200 {
+  for _ in 0..<1000 {
     let s0 = random_string(rng, 8)
     let a = random_change_set(rng, s0)
     let s1 = a.apply(s0)
@@ -315,6 +341,31 @@ test "algebraic axioms: identity, associativity, apply, invert, and projection l
     // 2. Apply homomorphism
     let ab = a.compose(b)
     assert_eq(ab.apply(s0), s2)
+    let bounds = valid_boundaries(s0)
+    for i = 1; i < bounds.length(); i = i + 1 {
+      let p = bounds[i] - 1
+      if p > bounds[i - 1] {
+        let result = Ok(
+          @text_change.ChangeSet(source=s0, edits=[
+            { start: p, end: p, text: "x", },
+          ]),
+        ) catch {
+          e => Err(e)
+        }
+        assert_eq(
+          result,
+          Err(@text_change.ChangeError::InvalidBoundary(offset=p)),
+        )
+      }
+    }
+    for p in bounds {
+      for q in bounds {
+        if p < q && !ab.overlaps(p, q) {
+          let (u, v) = ab.project_range(p, q)
+          assert_eq(s0[p:q].to_owned(), s2[u:v].to_owned())
+        }
+      }
+    }
 
     // 3. Associativity
     let ab_c = ab.compose(c)
@@ -328,16 +379,15 @@ test "algebraic axioms: identity, associativity, apply, invert, and projection l
     assert_eq(a.compose(inv_a).apply(s0), s0)
     assert_eq(inv_a.compose(a).apply(s1), s1)
 
-    // 5. Projection monotonicity & composition bounds:
+    // 5. Projection monotonicity and document bounds:
     //    - project_offset is monotonic in offset and in bias (Before <= After)
-    //    - step-by-step projection always lies within [ab(p, Before), ab(p, After)]
     //    - on untouched offsets (!ab.touches(p, p)), ab(p) == b(a(p)) holds strictly
     let mut prev_before = 0
     let mut prev_after = 0
     for p in 0..<=s0.length() {
       let lo = ab.project_offset(p, bias=Before)
       let hi = ab.project_offset(p, bias=After)
-      assert_true(lo <= hi)
+      assert_true(0 <= lo && lo <= hi && hi <= ab.new_length)
       assert_true(prev_before <= lo)
       assert_true(prev_after <= hi)
       prev_before = lo
@@ -357,7 +407,7 @@ test "algebraic axioms: identity, associativity, apply, invert, and projection l
 test "insertion and replacement at the same offset apply insertion first" {
   let src = "abcde"
   // Supplied in either order, the insertion at 2 precedes the replacement of [2, 4).
-  let cs = @text_change.ChangeSet(old_length=src.length(), edits=[
+  let cs = @text_change.ChangeSet(source=src, edits=[
     { start: 2, end: 4, text: "X", },
     { start: 2, end: 2, text: "i", },
   ])
@@ -366,7 +416,7 @@ test "insertion and replacement at the same offset apply insertion first" {
 
   // A second insertion at the same offset is still a duplicate.
   let dup : Result[@text_change.ChangeSet, @text_change.ChangeError] = Ok(
-    @text_change.ChangeSet(old_length=5, edits=[
+    @text_change.ChangeSet::without_source(old_length=5, edits=[
       { start: 2, end: 2, text: "a", },
       { start: 2, end: 4, text: "X", },
       { start: 2, end: 2, text: "b", },
@@ -381,7 +431,7 @@ test "insertion and replacement at the same offset apply insertion first" {
     @text_change.ChangeSet,
     @text_change.ChangeError,
   ] = Ok(
-    @text_change.ChangeSet(old_length=5, edits=[
+    @text_change.ChangeSet::without_source(old_length=5, edits=[
       { start: 2, end: 3, text: "a", },
       { start: 2, end: 4, text: "b", },
     ]),
