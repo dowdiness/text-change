@@ -142,6 +142,27 @@ fn InsertText::concat(self : InsertText, other : InsertText) -> InsertText {
 }
 
 ///|
+fn InsertText::is_valid_interior_boundary(
+  self : InsertText,
+  offset : Int32,
+) -> Bool {
+  match self {
+    Leaf(view) => !view.unsafe_get(offset).is_trailing_surrogate()
+    Concat(left, right, _, _) => {
+      let left_len = left.length()
+      if offset < left_len {
+        left.is_valid_interior_boundary(offset)
+      } else if offset == left_len {
+        // Every leaf is well-formed UTF-16, so a surrogate pair never straddles two leaves.
+        true
+      } else {
+        right.is_valid_interior_boundary(offset - left_len)
+      }
+    }
+  }
+}
+
+///|
 fn InsertText::is_valid_utf16_boundary(
   self : InsertText,
   offset : Int32,
@@ -153,20 +174,7 @@ fn InsertText::is_valid_utf16_boundary(
   if offset == 0 || offset == len {
     return true
   }
-  match self {
-    Leaf(view) => !view.unsafe_get(offset).is_trailing_surrogate()
-    Concat(left, right, _, _) => {
-      let left_len = left.length()
-      if offset < left_len {
-        left.is_valid_utf16_boundary(offset)
-      } else if offset == left_len {
-        // Every leaf is well-formed UTF-16, so a surrogate pair never straddles two leaves.
-        true
-      } else {
-        right.is_valid_utf16_boundary(offset - left_len)
-      }
-    }
-  }
+  self.is_valid_interior_boundary(offset)
 }
 
 ///|

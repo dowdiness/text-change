@@ -35,14 +35,19 @@ pub fn ChangeSet::apply(
         builder.write_view(source.unsafe_view(start=cursor, end=next))
         continue next
       }
-      Replace(n, text) => {
+      Delete(n) => {
         let next = cursor + n
         guard is_valid_utf16_boundary(source, next) else {
           raise InvalidBoundary(offset=next)
         }
-        if text is Some(rope) {
-          rope.write_to(builder)
+        continue next
+      }
+      Replace(n, rope) => {
+        let next = cursor + n
+        guard is_valid_utf16_boundary(source, next) else {
+          raise InvalidBoundary(offset=next)
         }
+        rope.write_to(builder)
         continue next
       }
     }
@@ -80,15 +85,28 @@ pub fn ChangeSet::invert(
         inv_sections.push(Keep(n))
         continue next
       }
-      Replace(n, text) => {
+      Delete(n) => {
         let next = cursor + n
         guard is_valid_utf16_boundary(source, next) else {
           raise InvalidBoundary(offset=next)
         }
-        let deleted = InsertText::from_view(
-          source.unsafe_view(start=cursor, end=next),
-        )
-        inv_sections.push(Replace(opt_text_length(text), deleted))
+        match
+          InsertText::from_view(source.unsafe_view(start=cursor, end=next)) {
+          Some(deleted) => inv_sections.push(Replace(0, deleted))
+          None => ()
+        }
+        continue next
+      }
+      Replace(n, rope) => {
+        let next = cursor + n
+        guard is_valid_utf16_boundary(source, next) else {
+          raise InvalidBoundary(offset=next)
+        }
+        match
+          InsertText::from_view(source.unsafe_view(start=cursor, end=next)) {
+          Some(deleted) => inv_sections.push(Replace(rope.length(), deleted))
+          None => inv_sections.push(Delete(rope.length()))
+        }
         continue next
       }
     }
@@ -136,17 +154,16 @@ pub fn ChangeSet::compose(
   for part in next.parts {
     let (amount, keep) = match part {
       Keep(n) => (n, true)
-      Replace(n, text) => {
-        if text is Some(rope) {
-          builder.push_insert_unchecked(rope)
-        }
+      Delete(n) => (n, false)
+      Replace(n, rope) => {
+        builder.push_insert_unchecked(rope)
         (n, false)
       }
     }
     let mut remaining = amount
     while remaining > 0 {
       match self.parts[idx] {
-        Replace(del, None) => {
+        Delete(del) => {
           orig_pos += del
           idx += 1
         }
@@ -169,7 +186,7 @@ pub fn ChangeSet::compose(
             offset = 0
           }
         }
-        Replace(del, Some(text)) => {
+        Replace(del, text) => {
           let take = remaining.min(text.length() - offset)
           let end = offset + take
           guard text.is_valid_utf16_boundary(end) else {
