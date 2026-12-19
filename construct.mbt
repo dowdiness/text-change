@@ -175,12 +175,26 @@ fn SectionBuilder::push_insert_unchecked(
 }
 
 ///|
-fn SectionBuilder::finish(self : SectionBuilder) -> ChangeSet {
+const SHRINK_MIN_CAPACITY : Int32 = 64
+
+///|
+fn SectionBuilder::finalize_parts(
+  self : SectionBuilder,
+) -> Array[InternalSection] {
   self.flush_replace()
+  let cap = self.parts.capacity()
+  if cap > SHRINK_MIN_CAPACITY && self.parts.length() < cap / 4 {
+    self.parts.shrink_to_fit()
+  }
+  self.parts
+}
+
+///|
+fn SectionBuilder::finish(self : SectionBuilder) -> ChangeSet {
   {
     old_length: self.old_length,
     new_length: self.new_length,
-    parts: self.parts,
+    parts: self.finalize_parts(),
   }
 }
 
@@ -190,8 +204,7 @@ fn SectionBuilder::finish_with_lengths(
   old_length : Int32,
   new_length : Int32,
 ) -> ChangeSet {
-  self.flush_replace()
-  { old_length, new_length, parts: self.parts, }
+  { old_length, new_length, parts: self.finalize_parts(), }
 }
 
 ///|

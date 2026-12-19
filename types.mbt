@@ -94,10 +94,12 @@ pub impl Show for ChangeError with fn output(self, logger) {
 /// - Strictly alternating `Keep` and `Replace` sections
 /// - Every inserted string is well-formed UTF-16
 ///
-/// `old_length` and `new_length` are O(1) read-only fields on this abstract type;
-/// inserted text is stored internally as a persistent balanced rope of `StringView`
-/// leaves so `compose`, `apply`, `invert`, and projections stay zero-copy across
-/// JS, Wasm, and Native targets. Call `sections()` to materialize flat `Section`s.
+/// `old_length` and `new_length` are O(1) read-only fields on this abstract type.
+/// Inserted text is stored internally as a persistent balanced rope of UTF-16
+/// string slices. Composition structurally shares unchanged fragments and avoids
+/// repeatedly flattening inserted text; small fragments may be copied to reduce
+/// allocation and backing-string retention. Call `sections()` to materialize flat
+/// `Section` values.
 #derive(Eq, Hash)
 pub struct ChangeSet {
   old_length : Int32

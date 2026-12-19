@@ -112,3 +112,34 @@ test "rope detaches tiny slices from huge backing strings" {
     _ => fail("expected zero-copy Leaf")
   }
 }
+
+///|
+test "SectionBuilder shrinks oversized backing array after normalization" {
+  // 1. from_sections collapsing 2000 adjacent replacements into 1 section
+  let secs : Array[Section] = Array::makei(2000, _ => Replace(0, "a"))
+  let cs1 = ChangeSet::from_sections(secs[:])
+  assert_eq(cs1.parts.length(), 1)
+  assert_true(cs1.parts.capacity() <= 64)
+
+  // 2. without_source collapsing 2000 adjacent single-char deletions into 1 section
+  let edits : Array[Edit] = Array::makei(2000, i => {
+    start: i,
+    end: i + 1,
+    text: "",
+  })
+  let cs2 = ChangeSet::without_source(old_length=2000, edits=edits[:])
+  assert_eq(cs2.parts.length(), 1)
+  assert_true(cs2.parts.capacity() <= 64)
+
+  // 3. compose deleting all 2000 disjoint sections into 1 section
+  let alternating : Array[Section] = []
+  for _ in 0..<1000 {
+    alternating.push(Replace(1, "x"))
+    alternating.push(Keep(1))
+  }
+  let cs_many = ChangeSet::from_sections(alternating[:])
+  let del_all = ChangeSet::delete(old_length=2000, start=0, end=2000)
+  let cs3 = cs_many.compose(del_all)
+  assert_eq(cs3.parts.length(), 1)
+  assert_true(cs3.parts.capacity() <= 64)
+}

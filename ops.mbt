@@ -139,8 +139,8 @@ pub fn ChangeSet::invert(
 /// through each change in order to track historical positions.
 ///
 /// Streams `self` and `next` in a single pass into `SectionBuilder` without
-/// intermediate arrays, composes inserted text via persistent balanced
-/// `StringView` ropes in O(log K), and checks UTF-16 surrogate boundaries at
+/// intermediate arrays, composes inserted text via persistent balanced ropes of
+/// UTF-16 string slices in O(log K), and checks UTF-16 surrogate boundaries at
 /// every split point.
 pub fn ChangeSet::compose(
   self : ChangeSet,
