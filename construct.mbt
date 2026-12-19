@@ -265,11 +265,32 @@ pub fn ChangeSet::replace(
   if !is_well_formed_utf16(text) {
     raise InvalidText
   }
-  let builder = SectionBuilder::new(capacity=3)
-  builder.push_keep(start)
-  builder.push_replace(end - start, InsertText::from_string(text))
-  builder.push_keep(old_length - end)
-  builder.finish()
+  let deleted = end - start
+  let inserted_len = text.length()
+  let kept = old_length - deleted
+  if kept > @int.MAX_VALUE - inserted_len {
+    raise InvalidLength
+  }
+  let new_length = kept + inserted_len
+  if deleted == 0 && inserted_len == 0 {
+    return if old_length == 0 {
+      { old_length: 0, new_length: 0, parts: [], }
+    } else {
+      { old_length, new_length: old_length, parts: [Keep(old_length)], }
+    }
+  }
+  let parts : Array[InternalSection] = Array(capacity=3)
+  if start > 0 {
+    parts.push(Keep(start))
+  }
+  match InsertText::from_string(text) {
+    Some(rope) => parts.push(Replace(deleted, rope))
+    None => parts.push(Delete(deleted))
+  }
+  if end < old_length {
+    parts.push(Keep(old_length - end))
+  }
+  { old_length, new_length, parts, }
 }
 
 ///|

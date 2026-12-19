@@ -108,15 +108,13 @@ pub struct ChangeSet {
 ///|
 /// Materialize the normalized left-to-right `Keep` / `Replace` sections.
 pub fn ChangeSet::sections(self : ChangeSet) -> ReadOnlyArray[Section] {
-  ReadOnlyArray::from_array(
-    Array::makei(self.parts.length(), i => {
-      match self.parts[i] {
-        Keep(n) => Section::Keep(n)
-        Delete(n) => Section::Replace(n, "")
-        Replace(n, text) => Section::Replace(n, text.to_string())
-      }
-    }),
-  )
+  ReadOnlyArray::makei(self.parts.length(), i => {
+    match self.parts.unsafe_get(i) {
+      Keep(n) => Section::Keep(n)
+      Delete(n) => Section::Replace(n, "")
+      Replace(n, text) => Section::Replace(n, text.to_string())
+    }
+  })
 }
 
 ///|
