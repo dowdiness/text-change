@@ -297,13 +297,21 @@ fn next_leaf(stack : Array[InsertText]) -> (String, Int32, Int32)? {
 
 ///|
 impl Eq for InsertText with fn equal(self, other) -> Bool {
+  if physical_equal(self, other) {
+    return true
+  }
   if self.length() != other.length() {
     return false
   }
   match (self, other) {
-    (Leaf(a, astart, aend), Leaf(b, bstart, bend)) =>
-      a.unsafe_view(start=astart, end=aend) ==
-      b.unsafe_view(start=bstart, end=bend)
+    (Leaf(a, astart, aend), Leaf(b, bstart, _)) =>
+      (physical_equal(a, b) && astart == bstart) ||
+      a.unsafe_range_equal(
+        start=astart,
+        b,
+        other_start=bstart,
+        len=aend - astart,
+      )
     _ => {
       let stack_a : Array[InsertText] = [self]
       let stack_b : Array[InsertText] = [other]
@@ -335,8 +343,13 @@ impl Eq for InsertText with fn equal(self, other) -> Bool {
           }
         }
         let take = (end_a - pos_a).min(end_b - pos_b)
-        if str_a.unsafe_view(start=pos_a, end=pos_a + take) !=
-          str_b.unsafe_view(start=pos_b, end=pos_b + take) {
+        if !(physical_equal(str_a, str_b) && pos_a == pos_b) &&
+          !str_a.unsafe_range_equal(
+            start=pos_a,
+            str_b,
+            other_start=pos_b,
+            len=take,
+          ) {
           return false
         }
         pos_a += take

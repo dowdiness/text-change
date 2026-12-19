@@ -24,6 +24,9 @@ pub fn ChangeSet::apply(
   if self.is_empty() {
     return source.to_owned()
   }
+  if self.parts is [Replace(_, rope)] {
+    return rope.to_string()
+  }
   let builder = StringBuilder(capacity=self.new_length)
   for part in self.parts; cursor = 0 {
     match part {
@@ -90,15 +93,13 @@ pub fn ChangeSet::invert(
         guard is_valid_utf16_boundary(source, next) else {
           raise InvalidBoundary(offset=next)
         }
-        match
-          InsertText::from_slice(
-            source.data(),
-            source.start_offset() + cursor,
-            source.start_offset() + next,
-          ) {
-          Some(deleted) => inv_sections.push(Replace(0, deleted))
-          None => ()
-        }
+        let base = source.start_offset()
+        inv_sections.push(
+          Replace(
+            0,
+            leaf_from_nonempty_slice(source.data(), base + cursor, base + next),
+          ),
+        )
         continue next
       }
       Replace(n, rope) => {
