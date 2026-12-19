@@ -1,13 +1,17 @@
 ///|
-/// Persistent AVL-balanced non-empty rope of validated UTF-16 `StringView` leaves.
+/// Persistent AVL-balanced non-empty rope of validated UTF-16 string slices.
+///
+/// `Leaf(str, start, end)` inlines the slice fields directly into the enum
+/// variant to avoid double-boxing a `StringView` inside `Leaf`.
 ///
 /// Invariants enforced by construction:
-/// - Every `Leaf(v)` has `v.length() > 0` and well-formed UTF-16 contents.
+/// - Every `Leaf(str, start, end)` satisfies `0 <= start < end <= str.length()`
+///   and valid UTF-16 boundaries.
 /// - `Concat(left, right, len, height)` satisfies `len == left.length() + right.length()`,
 ///   `height == max(left.height(), right.height()) + 1`, and
 ///   `|left.height() - right.height()| <= 1`.
 priv enum InsertText {
-  Leaf(StringView)
+  Leaf(String, Int32, Int32)
   Concat(InsertText, InsertText, Int32, Int32)
 }
 
@@ -20,7 +24,7 @@ const DETACH_PARENT_MIN_LEN : Int32 = 1024
 ///|
 fn InsertText::length(self : InsertText) -> Int32 {
   match self {
-    Leaf(view) => view.length()
+    Leaf(_, start, end) => end - start
     Concat(_, _, len, _) => len
   }
 }
@@ -28,43 +32,78 @@ fn InsertText::length(self : InsertText) -> Int32 {
 ///|
 fn InsertText::height(self : InsertText) -> Int32 {
   match self {
-    Leaf(_) => 1
+    Leaf(_, _, _) => 1
     Concat(_, _, _, h) => h
   }
 }
 
 ///|
 fn InsertText::from_string(text : String) -> InsertText? {
-  if text == "" {
+  let len = text.length()
+  if len == 0 {
     None
   } else {
-    Some(Leaf(text[:]))
+    Some(Leaf(text, 0, len))
   }
 }
 
 ///|
-fn InsertText::from_view(view : StringView) -> InsertText? {
-  if view.length() == 0 {
+fn InsertText::from_slice(
+  str : String,
+  start : Int32,
+  end : Int32,
+) -> InsertText? {
+  if start == end {
     return None
   }
-  Some(leaf_from_nonempty_view(view))
+  Some(leaf_from_nonempty_slice(str, start, end))
 }
 
 ///|
-fn leaf_from_nonempty_view(view : StringView) -> InsertText {
-  let backing_len = view.data().length()
-  if backing_len > DETACH_PARENT_MIN_LEN && view.length() < backing_len / 4 {
-    Leaf(view.to_owned()[:])
+fn leaf_from_nonempty_slice(
+  str : String,
+  start : Int32,
+  end : Int32,
+) -> InsertText {
+  let len = end - start
+  let backing_len = str.length()
+  if backing_len > DETACH_PARENT_MIN_LEN && len < backing_len / 4 {
+    let owned = str.unsafe_substring(start~, end~)
+    Leaf(owned, 0, len)
   } else {
-    Leaf(view)
+    Leaf(str, start, end)
   }
 }
 
 ///|
-fn merge_leaves(left : StringView, right : StringView) -> InsertText {
-  let sb = StringBuilder(capacity=left.length() + right.length())
-  sb..write_view(left).write_view(right)
-  Leaf(sb.to_string()[:])
+fn write_slice(
+  builder : StringBuilder,
+  str : String,
+  start : Int32,
+  end : Int32,
+) -> Unit {
+  if start == 0 && end == str.length() {
+    builder.write_string(str)
+  } else {
+    builder.write_view(str.unsafe_view(start~, end~))
+  }
+}
+
+///|
+fn merge_leaves(
+  ls : String,
+  lstart : Int32,
+  lend : Int32,
+  rs : String,
+  rstart : Int32,
+  rend : Int32,
+) -> InsertText {
+  let total = lend - lstart + (rend - rstart)
+  let sb = StringBuilder(capacity=total)
+  write_slice(sb, ls, lstart, lend)
+  write_slice(sb, rs, rstart, rend)
+  let merged = sb.to_string()
+  Leaf(merged, 0, total)
 }
 
 ///|
@@ -88,10 +127,10 @@ fn balance(left : InsertText, right : InsertText) -> InsertText {
           match lr {
             Concat(lrl, lrr, _, _) =>
               make_concat(make_concat(ll, lrl), make_concat(lrr, right))
-            Leaf(_) => make_concat(left, right)
+            Leaf(_, _, _) => make_concat(left, right)
           }
         }
-      Leaf(_) => make_concat(left, right)
+      Leaf(_, _, _) => make_concat(left, right)
     }
   } else if hr > hl + 1 {
     match right {
@@ -102,10 +141,10 @@ fn balance(left : InsertText, right : InsertText) -> InsertText {
           match rl {
             Concat(rll, rlr, _, _) =>
               make_concat(make_concat(left, rll), make_concat(rlr, rr))
-            Leaf(_) => make_concat(left, right)
+            Leaf(_, _, _) => make_concat(left, right)
           }
         }
-      Leaf(_) => make_concat(left, right)
+      Leaf(_, _, _) => make_concat(left, right)
     }
   } else {
     make_concat(left, right)
@@ -115,24 +154,33 @@ fn balance(left : InsertText, right : InsertText) -> InsertText {
 ///|
 fn InsertText::concat(self : InsertText, other : InsertText) -> InsertText {
   match (self, other) {
-    (Leaf(a), Leaf(b)) if a.length() + b.length() <= SMALL_LEAF_COALESCE_LIMIT =>
-      merge_leaves(a, b)
-    (Concat(ll, Leaf(a), _, _), Leaf(b)) if a.length() + b.length() <=
-      SMALL_LEAF_COALESCE_LIMIT => make_concat(ll, merge_leaves(a, b))
-    (Leaf(a), Concat(Leaf(b), rr, _, _)) if a.length() + b.length() <=
-      SMALL_LEAF_COALESCE_LIMIT => make_concat(merge_leaves(a, b), rr)
+    (Leaf(ls, lstart, lend), Leaf(rs, rstart, rend)) if lend -
+      lstart +
+      (rend - rstart) <=
+      SMALL_LEAF_COALESCE_LIMIT =>
+      merge_leaves(ls, lstart, lend, rs, rstart, rend)
+    (Concat(ll, Leaf(ls, lstart, lend), _, _), Leaf(rs, rstart, rend)) if lend -
+      lstart +
+      (rend - rstart) <=
+      SMALL_LEAF_COALESCE_LIMIT =>
+      make_concat(ll, merge_leaves(ls, lstart, lend, rs, rstart, rend))
+    (Leaf(ls, lstart, lend), Concat(Leaf(rs, rstart, rend), rr, _, _)) if lend -
+      lstart +
+      (rend - rstart) <=
+      SMALL_LEAF_COALESCE_LIMIT =>
+      make_concat(merge_leaves(ls, lstart, lend, rs, rstart, rend), rr)
     (l, r) => {
       let hl = l.height()
       let hr = r.height()
       if hl > hr + 1 {
         match l {
           Concat(ll, lr, _, _) => balance(ll, lr.concat(r))
-          Leaf(_) => make_concat(l, r)
+          Leaf(_, _, _) => make_concat(l, r)
         }
       } else if hr > hl + 1 {
         match r {
           Concat(rl, rr, _, _) => balance(l.concat(rl), rr)
-          Leaf(_) => make_concat(l, r)
+          Leaf(_, _, _) => make_concat(l, r)
         }
       } else {
         make_concat(l, r)
@@ -147,7 +195,8 @@ fn InsertText::is_valid_interior_boundary(
   offset : Int32,
 ) -> Bool {
   match self {
-    Leaf(view) => !view.unsafe_get(offset).is_trailing_surrogate()
+    Leaf(str, start, _) =>
+      !str.unsafe_get(start + offset).is_trailing_surrogate()
     Concat(left, right, _, _) => {
       let left_len = left.length()
       if offset < left_len {
@@ -189,7 +238,8 @@ fn InsertText::slice(
     return self
   }
   match self {
-    Leaf(view) => leaf_from_nonempty_view(view.unsafe_view(start~, end~))
+    Leaf(str, base, _) =>
+      leaf_from_nonempty_slice(str, base + start, base + end)
     Concat(left, right, _, _) => {
       let left_len = left.length()
       if end <= left_len {
@@ -206,7 +256,7 @@ fn InsertText::slice(
 ///|
 fn InsertText::write_to(self : InsertText, builder : StringBuilder) -> Unit {
   match self {
-    Leaf(view) => builder.write_view(view)
+    Leaf(str, start, end) => write_slice(builder, str, start, end)
     Concat(left, right, _, _) => {
       left.write_to(builder)
       right.write_to(builder)
@@ -217,7 +267,12 @@ fn InsertText::write_to(self : InsertText, builder : StringBuilder) -> Unit {
 ///|
 fn InsertText::to_string(self : InsertText) -> String {
   match self {
-    Leaf(view) => view.to_owned()
+    Leaf(str, start, end) =>
+      if start == 0 && end == str.length() {
+        str
+      } else {
+        str.unsafe_substring(start~, end~)
+      }
     Concat(_, _, len, _) => {
       let builder = StringBuilder(capacity=len)
       self.write_to(builder)
@@ -227,10 +282,10 @@ fn InsertText::to_string(self : InsertText) -> String {
 }
 
 ///|
-fn next_leaf(stack : Array[InsertText]) -> StringView? {
+fn next_leaf(stack : Array[InsertText]) -> (String, Int32, Int32)? {
   while stack.pop() is Some(node) {
     match node {
-      Leaf(view) => return Some(view)
+      Leaf(str, start, end) => return Some((str, start, end))
       Concat(left, right, _, _) => {
         stack.push(right)
         stack.push(left)
@@ -246,37 +301,42 @@ impl Eq for InsertText with fn equal(self, other) -> Bool {
     return false
   }
   match (self, other) {
-    (Leaf(a), Leaf(b)) => a == b
+    (Leaf(a, astart, aend), Leaf(b, bstart, bend)) =>
+      a.unsafe_view(start=astart, end=aend) ==
+      b.unsafe_view(start=bstart, end=bend)
     _ => {
       let stack_a : Array[InsertText] = [self]
       let stack_b : Array[InsertText] = [other]
-      let mut view_a : StringView = ""
+      let mut str_a = ""
       let mut pos_a = 0
-      let mut view_b : StringView = ""
+      let mut end_a = 0
+      let mut str_b = ""
       let mut pos_b = 0
+      let mut end_b = 0
       while true {
-        if pos_a == view_a.length() {
+        if pos_a == end_a {
           match next_leaf(stack_a) {
-            Some(v) => {
-              view_a = v
-              pos_a = 0
+            Some((s, st, en)) => {
+              str_a = s
+              pos_a = st
+              end_a = en
             }
-            None =>
-              return pos_b == view_b.length() && next_leaf(stack_b) is None
+            None => return pos_b == end_b && next_leaf(stack_b) is None
           }
         }
-        if pos_b == view_b.length() {
+        if pos_b == end_b {
           match next_leaf(stack_b) {
-            Some(v) => {
-              view_b = v
-              pos_b = 0
+            Some((s, st, en)) => {
+              str_b = s
+              pos_b = st
+              end_b = en
             }
             None => return false
           }
         }
-        let take = (view_a.length() - pos_a).min(view_b.length() - pos_b)
-        if view_a.unsafe_view(start=pos_a, end=pos_a + take) !=
-          view_b.unsafe_view(start=pos_b, end=pos_b + take) {
+        let take = (end_a - pos_a).min(end_b - pos_b)
+        if str_a.unsafe_view(start=pos_a, end=pos_a + take) !=
+          str_b.unsafe_view(start=pos_b, end=pos_b + take) {
           return false
         }
         pos_a += take
@@ -291,9 +351,9 @@ impl Eq for InsertText with fn equal(self, other) -> Bool {
 impl Hash for InsertText with fn hash_combine(self, hasher) {
   hasher.combine(self.length())
   let stack : Array[InsertText] = [self]
-  while next_leaf(stack) is Some(view) {
-    for i = 0; i < view.length(); i = i + 1 {
-      hasher.combine(view.unsafe_get(i).to_int())
+  while next_leaf(stack) is Some((str, start, end)) {
+    for i = start; i < end; i = i + 1 {
+      hasher.combine(str.unsafe_get(i).to_int())
     }
   }
 }

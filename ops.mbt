@@ -91,7 +91,11 @@ pub fn ChangeSet::invert(
           raise InvalidBoundary(offset=next)
         }
         match
-          InsertText::from_view(source.unsafe_view(start=cursor, end=next)) {
+          InsertText::from_slice(
+            source.data(),
+            source.start_offset() + cursor,
+            source.start_offset() + next,
+          ) {
           Some(deleted) => inv_sections.push(Replace(0, deleted))
           None => ()
         }
@@ -103,7 +107,11 @@ pub fn ChangeSet::invert(
           raise InvalidBoundary(offset=next)
         }
         match
-          InsertText::from_view(source.unsafe_view(start=cursor, end=next)) {
+          InsertText::from_slice(
+            source.data(),
+            source.start_offset() + cursor,
+            source.start_offset() + next,
+          ) {
           Some(deleted) => inv_sections.push(Replace(rope.length(), deleted))
           None => inv_sections.push(Delete(rope.length()))
         }
@@ -114,7 +122,7 @@ pub fn ChangeSet::invert(
     {
       old_length: self.new_length,
       new_length: self.old_length,
-      parts: ReadOnlyArray::from_array(inv_sections),
+      parts: inv_sections,
     }
   }
 }
@@ -162,7 +170,7 @@ pub fn ChangeSet::compose(
     }
     let mut remaining = amount
     while remaining > 0 {
-      match self.parts[idx] {
+      match self.parts.unsafe_get(idx) {
         Delete(del) => {
           orig_pos += del
           idx += 1
