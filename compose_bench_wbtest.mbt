@@ -49,3 +49,39 @@ test "compose: 1Mi UTF16 units then 1000 mid-splits" (b : @bench.T) {
     b.keep(changes)
   })
 }
+
+///|
+test "compose + apply: 1Mi UTF16 units then 1000 inserts" (b : @bench.T) {
+  let big = "a".repeat(1048576)
+  b.bench(() => {
+    let mut changes = try! ChangeSet::from_sections([Replace(0, big)])
+    for i in 0..<1000 {
+      let pos = 1048576 + i
+      let step = try! ChangeSet::from_sections([
+        Keep(pos),
+        Replace(0, "x"),
+        Keep(changes.new_length - pos),
+      ])
+      changes = try! changes.compose(step)
+    }
+    b.keep(try! changes.apply(""))
+  })
+}
+
+///|
+test "compose + sections: 1Mi UTF16 units then 1000 inserts" (b : @bench.T) {
+  let big = "a".repeat(1048576)
+  b.bench(() => {
+    let mut changes = try! ChangeSet::from_sections([Replace(0, big)])
+    for i in 0..<1000 {
+      let pos = 1048576 + i
+      let step = try! ChangeSet::from_sections([
+        Keep(pos),
+        Replace(0, "x"),
+        Keep(changes.new_length - pos),
+      ])
+      changes = try! changes.compose(step)
+    }
+    b.keep(changes.sections())
+  })
+}
