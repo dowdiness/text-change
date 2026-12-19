@@ -57,7 +57,7 @@ priv struct SectionBuilder {
 }
 
 ///|
-fn SectionBuilder::new(capacity~ : Int32 = 0) -> SectionBuilder {
+fn SectionBuilder::SectionBuilder(capacity~ : Int32 = 0) -> SectionBuilder {
   {
     parts: Array(capacity~),
     old_length: 0,
@@ -200,7 +200,7 @@ fn SectionBuilder::finish_with_lengths(
 pub fn ChangeSet::from_sections(
   sections : ArrayView[Section],
 ) -> ChangeSet raise ChangeError {
-  let builder = SectionBuilder::new(capacity=sections.length())
+  let builder = SectionBuilder(capacity=sections.length())
   for section in sections {
     match section {
       Keep(n) => builder.push_keep(n)
@@ -328,7 +328,7 @@ fn build_from_sorted_edits(
       raise Overlapping(index~)
     }
   }
-  let builder = SectionBuilder::new(capacity=normalized.length() * 2 + 1)
+  let builder = SectionBuilder(capacity=normalized.length() * 2 + 1)
   let mut cursor = 0
   for edit in normalized {
     if edit.start > cursor {
