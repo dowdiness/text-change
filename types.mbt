@@ -102,7 +102,7 @@ pub impl Show for ChangeError with fn output(self, logger) {
 pub struct ChangeSet {
   old_length : Int32
   new_length : Int32
-  priv parts : ReadOnlyArray[InternalSection]
+  priv parts : Array[InternalSection]
 }
 
 ///|

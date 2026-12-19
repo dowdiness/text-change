@@ -2,6 +2,31 @@
 fn is_well_formed_utf16(text : String) -> Bool {
   let len = text.length()
   let mut index = 0
+  while index + 4 <= len {
+    let combined = text.unsafe_get(index).to_int() |
+      text.unsafe_get(index + 1).to_int() |
+      text.unsafe_get(index + 2).to_int() |
+      text.unsafe_get(index + 3).to_int()
+    if combined < 0xD800 {
+      index += 4
+      continue
+    }
+    let end = index + 4
+    while index < end {
+      let unit = text.unsafe_get(index)
+      if (unit.to_int() & 0xF800) == 0xD800 {
+        if !unit.is_leading_surrogate() || index + 1 >= len {
+          return false
+        }
+        if !text.unsafe_get(index + 1).is_trailing_surrogate() {
+          return false
+        }
+        index += 2
+      } else {
+        index += 1
+      }
+    }
+  }
   while index < len {
     let unit = text.unsafe_get(index)
     if (unit.to_int() & 0xF800) == 0xD800 {
@@ -155,7 +180,7 @@ fn SectionBuilder::finish(self : SectionBuilder) -> ChangeSet {
   {
     old_length: self.old_length,
     new_length: self.new_length,
-    parts: ReadOnlyArray::from_array(self.parts),
+    parts: self.parts,
   }
 }
 
@@ -166,7 +191,7 @@ fn SectionBuilder::finish_with_lengths(
   new_length : Int32,
 ) -> ChangeSet {
   self.flush_replace()
-  { old_length, new_length, parts: ReadOnlyArray::from_array(self.parts), }
+  { old_length, new_length, parts: self.parts, }
 }
 
 ///|
