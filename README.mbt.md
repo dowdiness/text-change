@@ -53,9 +53,11 @@ test "reject a split before merging" {
   against the source, even for empty no-ops. It neither copies nor scans the
   whole source for validation. Supply well-formed source text.
 - `ChangeSet::without_source(old_length~, edits~)` and the single-edit helpers need
-  only a length. Both edit collection APIs sort by start then end, discard
-  validated no-ops and reject overlaps and duplicate pure insertions. An
-  insertion precedes a replacement at the same start regardless of input order.
+  only a length. Both edit collection APIs check individual edits in input
+  order and report the first failing edit. They discard validated no-ops,
+  sort by start then end, then reject overlaps and duplicate pure insertions.
+  The index in `Overlapping` refers to this sorted list. An insertion precedes
+  a replacement at the same start regardless of input order.
   Loom DiagnosticFix must still reject empty lists and all shared starts
   before conversion, including conflicts involving no-ops.
 - `from_sections` consumes an ordered stream. JSON decoding uses this same
@@ -79,11 +81,18 @@ For valid sequential applications, `a.compose(b).apply(s)` yields the same
 text as `b.apply(a.apply(s))`. Composition checks intermediate lengths and
 cuts through inserted text. It cannot check unseen source text.
 
-Offsets are bounds-checked and monotone for each bias. At an insertion,
-`Before` stays left and `After` (default) moves right. Replacement endpoints
-map to corresponding endpoints. Interior offsets snap left or right by bias.
-Ranges default to After/Before, excluding edge insertions. Crossed endpoints
-collapse at the projected start. Use the same bias on both ends for a cursor.
+Offsets are bounds-checked and monotone for each bias. Projection uses
+normalized sections. Only a surviving pure insertion lets `Before` stay left
+and `After` (default) move right at the insertion point. An insertion merged
+with a neighboring replacement follows the replacement rules. For example,
+replacing a with X in ab and inserting i at offset 1 in the same change
+produces `Replace(1, "Xi")` followed by `Keep(1)`. Both biases map 1 to 2.
+
+Replacement endpoints map to corresponding endpoints. Interior offsets snap
+left or right by bias. Default ranges (After/Before) exclude pure insertions
+at either edge and snap interior endpoints inward. Before/After snaps them
+outward. Crossed endpoints collapse at the projected start. Use the same
+bias on both ends for a cursor.
 
 Adjacent edits a→A and b→B become one replacement of ab with AB. The default
 projections of [0,1) and [1,2) are [0,0) and [2,2). Loom identity tracking

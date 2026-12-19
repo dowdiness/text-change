@@ -1,6 +1,9 @@
 ///|
 /// Project a UTF-16 offset from the old document into the new document.
 ///
+/// Projection uses normalized sections. An insertion merged with a
+/// replacement follows the replacement rules.
+///
 /// - For a pure insertion at `offset`, `Before` stays before the inserted text
 ///   and `After` moves past it.
 /// - For a replacement `[s, e)` (`s < e`), `s` maps to the start of the
@@ -55,9 +58,9 @@ pub fn ChangeSet::project_offset(
 ///|
 /// Project a half-open UTF-16 range `[start, end)` from the old document into the new document.
 ///
-/// Defaults to `start_bias=After` and `end_bias=Before` so adjacent insertions
-/// outside the range do not expand it. Endpoints inside a normalized
-/// replacement snap inward. If they cross, collapse at the projected start.
+/// The defaults (After, Before) exclude pure insertions at the edges and
+/// snap endpoints inside normalized replacements inward. (Before, After)
+/// snaps them outward. Crossed endpoints collapse at the projected start.
 pub fn ChangeSet::project_range(
   self : ChangeSet,
   start : Int32,

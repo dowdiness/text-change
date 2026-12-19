@@ -119,3 +119,37 @@ test "range affinity and collapse" {
     assert_true(r is Err(OutOfBounds(..)))
   }
 }
+
+///|
+test "insertions merged at either replacement edge follow replacement affinity" {
+  let replacement : @text_change.Edit = { start: 0, end: 1, text: "X", }
+  for p in [0, 1] {
+    let c = @text_change.ChangeSet(source="ab", edits=[
+      replacement,
+      { start: p, end: p, text: "i", },
+    ])
+    let text = if p == 0 { "iX" } else { "Xi" }
+    assert_eq(c.sections, [Replace(1, text), Keep(1)])
+    let expected = if p == 0 { 0 } else { 2 }
+    assert_eq(c.project_offset(p, bias=Before), expected)
+    assert_eq(c.project_offset(p, bias=After), expected)
+  }
+}
+
+///|
+test "boundary errors follow input order even for no-ops" {
+  for (first, second) in [(3, 1), (1, 3)] {
+    let result = Ok(
+      @text_change.ChangeSet(source="😀😀", edits=[
+        { start: first, end: first, text: "", },
+        { start: second, end: second, text: "", },
+      ]),
+    ) catch {
+      e => Err(e)
+    }
+    assert_eq(
+      result,
+      Err(@text_change.ChangeError::InvalidBoundary(offset=first)),
+    )
+  }
+}

@@ -273,51 +273,71 @@ fn valid_boundaries(s : String) -> Array[Int32] {
 fn random_change_set(
   state : Ref[UInt32],
   source : String,
-) -> @text_change.ChangeSet raise {
+) -> (@text_change.ChangeSet, String) raise {
   let bounds = valid_boundaries(source)
   let sections : Array[@text_change.Section] = []
-  let mut bi = 0
-  while bi < bounds.length() - 1 {
-    let next_bi = bi + 1 + rand_int(state, bounds.length() - 1 - bi)
-    let span = bounds[next_bi] - bounds[bi]
-    match rand_int(state, 3) {
-      0 => sections.push(Keep(span))
-      1 => sections.push(Replace(span, random_string(state, 3)))
-      _ => {
-        sections.push(Replace(0, random_string(state, 2)))
-        sections.push(Keep(span))
-      }
-    }
-    bi = next_bi
-  }
-  if rand_int(state, 2) == 0 {
-    sections.push(Replace(0, random_string(state, 2)))
-  }
-  let cs = @text_change.ChangeSet::from_sections(sections[:])
-  let mut pos = 0
   let edits : Array[@text_change.Edit] = []
-  for section in sections {
-    match section {
-      Keep(n) => pos += n
-      Replace(n, text) => {
-        edits.push({ start: pos, end: pos + n, text, })
-        pos += n
-      }
+  let mut bi = 0
+  while bi < bounds.length() {
+    let start = bounds[bi]
+    // Choose insertion independently so it can meet either edge of a replacement.
+    if rand_int(state, 3) == 0 {
+      let text = random_string(state, 2)
+      edits.push({ start, end: start, text, })
+      sections.push(Replace(0, text))
     }
+    if bi + 1 == bounds.length() {
+      break
+    }
+    let next = bi + 1 + rand_int(state, bounds.length() - 1 - bi)
+    let end = bounds[next]
+    if rand_int(state, 5) < 3 {
+      let text = random_string(state, 3)
+      edits.push({ start, end, text, })
+      sections.push(Replace(end - start, text))
+    } else {
+      sections.push(Keep(end - start))
+    }
+    bi = next
   }
+  // Splice right to left in original coordinates before shuffling the input.
   let mut expected = source
-  let edits = edits.rev()
-  for e in edits {
+  for e in edits.rev() {
     expected = expected[:e.start].to_owned() +
       e.text +
       expected[e.end:].to_owned()
   }
+  for i = edits.length() - 1; i > 0; i = i - 1 {
+    let j = rand_int(state, i + 1)
+    let tmp = edits[i]
+    edits[i] = edits[j]
+    edits[j] = tmp
+  }
+  let cs = @text_change.ChangeSet::from_sections(sections[:])
   let rebuilt = @text_change.ChangeSet(source~, edits=edits[:])
   assert_eq(rebuilt, cs)
   assert_eq(Hash::hash(rebuilt), Hash::hash(cs))
   assert_eq(@text_change.ChangeSet::from_sections(cs.sections[:]), cs)
-  assert_eq(cs.apply(source), expected)
-  cs
+  assert_eq(rebuilt.apply(source), expected)
+  check_protected_ranges(source, rebuilt, expected)
+  (rebuilt, expected)
+}
+
+///|
+fn check_protected_ranges(
+  source : String,
+  change : @text_change.ChangeSet,
+  expected : String,
+) -> Unit raise {
+  let bounds = valid_boundaries(source)
+  for p in bounds {
+    for q in bounds {
+      if p < q && !change.overlaps(p, q) {
+        let (u, v) = change.project_range(p, q)
+        assert_eq(source[p:q].to_owned(), expected[u:v].to_owned())
+      }
+    }
+  }
 }
 
 ///|
@@ -325,12 +345,9 @@ test "algebraic axioms: identity, associativity, apply, invert, and projection l
   let rng : Ref[UInt32] = { val: 0xC0FFEE42U, }
   for _ in 0..<1000 {
     let s0 = random_string(rng, 8)
-    let a = random_change_set(rng, s0)
-    let s1 = a.apply(s0)
-    let b = random_change_set(rng, s1)
-    let s2 = b.apply(s1)
-    let c = random_change_set(rng, s2)
-    let s3 = c.apply(s2)
+    let (a, s1) = random_change_set(rng, s0)
+    let (b, s2) = random_change_set(rng, s1)
+    let (c, s3) = random_change_set(rng, s2)
 
     // 1. Identity
     let id0 = @text_change.ChangeSet::empty(s0.length())
@@ -358,14 +375,7 @@ test "algebraic axioms: identity, associativity, apply, invert, and projection l
         )
       }
     }
-    for p in bounds {
-      for q in bounds {
-        if p < q && !ab.overlaps(p, q) {
-          let (u, v) = ab.project_range(p, q)
-          assert_eq(s0[p:q].to_owned(), s2[u:v].to_owned())
-        }
-      }
-    }
+    check_protected_ranges(s0, ab, s2)
 
     // 3. Associativity
     let ab_c = ab.compose(c)

@@ -225,6 +225,8 @@ fn build_from_sorted_edits(
 ///|
 /// Validate, sort, and construct a `ChangeSet` from original-coordinate `Edit`s.
 ///
+/// Individual edits are validated in input order. Overlapping indices refer
+/// to the sorted edits after removing validated no-ops.
 /// Edits may be supplied in any order. Overlapping ranges and duplicate pure
 /// insertions at the same offset are rejected before section normalization.
 /// A pure insertion at offset `p` may accompany one replacement starting at
