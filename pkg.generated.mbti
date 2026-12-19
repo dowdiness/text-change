@@ -42,11 +42,11 @@ pub fn Bias::not_equal(Self, Self) -> Bool
 pub fn Bias::to_repr(Self) -> @debug.Repr
 pub impl Default for Bias
 
-#derive(Eq, Hash, @debug.Debug)
+#derive(Eq, Hash)
 pub struct ChangeSet {
   old_length : Int32
   new_length : Int32
-  sections : ReadOnlyArray[Section]
+  // private fields
 }
 pub fn ChangeSet::ChangeSet(source~ : StringView, edits~ : ArrayView[Edit]) -> Self raise ChangeError
 pub fn ChangeSet::apply(Self, StringView) -> String raise ChangeError
@@ -67,10 +67,12 @@ pub fn ChangeSet::project_offset(Self, Int32, bias? : Bias) -> Int32 raise Chang
 pub fn ChangeSet::project_range(Self, Int32, Int32, start_bias? : Bias, end_bias? : Bias) -> (Int32, Int32) raise ChangeError
 pub fn ChangeSet::replace(old_length~ : Int32, start~ : Int32, end~ : Int32, text~ : String) -> Self raise ChangeError
 pub fn ChangeSet::replace_all(old_length~ : Int32, text~ : String) -> Self raise ChangeError
+pub fn ChangeSet::sections(Self) -> ReadOnlyArray[Section]
 pub fn ChangeSet::to_repr(Self) -> @debug.Repr
 pub fn ChangeSet::touches(Self, Int32, Int32) -> Bool raise ChangeError
 pub fn ChangeSet::without_source(old_length~ : Int32, edits~ : ArrayView[Edit]) -> Self raise ChangeError
 pub impl Show for ChangeSet
+pub impl @debug.Debug for ChangeSet
 pub impl @json.FromJson for ChangeSet
 pub impl @json.ToJson for ChangeSet
 

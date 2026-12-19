@@ -17,8 +17,8 @@ pub fn ChangeSet::project_offset(
   if offset < 0 || offset > self.old_length {
     raise OutOfBounds(start=offset, end=offset, old_length=self.old_length)
   }
-  for section in self.sections; old_pos = 0, new_pos = 0 {
-    match section {
+  for part in self.parts; old_pos = 0, new_pos = 0 {
+    match part {
       Keep(n) => {
         let old_end = old_pos + n
         if offset < old_end || (offset == old_end && bias is Before) {
@@ -28,7 +28,7 @@ pub fn ChangeSet::project_offset(
       }
       Replace(del, text) => {
         let old_end = old_pos + del
-        let new_end = new_pos + text.length()
+        let new_end = new_pos + opt_text_length(text)
         if del == 0 {
           if offset == old_pos {
             return match bias {
@@ -96,8 +96,8 @@ pub fn ChangeSet::overlaps(
   if start < 0 || end < start || end > self.old_length {
     raise OutOfBounds(start~, end~, old_length=self.old_length)
   }
-  for section in self.sections; cursor = 0 {
-    match section {
+  for part in self.parts; cursor = 0 {
+    match part {
       Keep(n) => continue cursor + n
       Replace(del, _) => {
         let r_start = cursor
@@ -131,8 +131,8 @@ pub fn ChangeSet::touches(
   if start < 0 || end < start || end > self.old_length {
     raise OutOfBounds(start~, end~, old_length=self.old_length)
   }
-  for section in self.sections; cursor = 0 {
-    match section {
+  for part in self.parts; cursor = 0 {
+    match part {
       Keep(n) => continue cursor + n
       Replace(del, _) => {
         let r_start = cursor

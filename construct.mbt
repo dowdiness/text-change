@@ -3,17 +3,16 @@ fn is_well_formed_utf16(text : String) -> Bool {
   let len = text.length()
   let mut index = 0
   while index < len {
-    let unit = text[index].to_int()
-    if unit >= 0xD800 && unit <= 0xDBFF {
+    let unit = text.unsafe_get(index)
+    if unit.is_leading_surrogate() {
       if index + 1 >= len {
         return false
       }
-      let low = text[index + 1].to_int()
-      if low < 0xDC00 || low > 0xDFFF {
+      if !text.unsafe_get(index + 1).is_trailing_surrogate() {
         return false
       }
       index += 2
-    } else if unit >= 0xDC00 && unit <= 0xDFFF {
+    } else if unit.is_trailing_surrogate() {
       return false
     } else {
       index += 1
@@ -23,86 +22,147 @@ fn is_well_formed_utf16(text : String) -> Bool {
 }
 
 ///|
-fn normalize_sections(
-  sections : ArrayView[Section],
-  validate_text~ : Bool,
-) -> ChangeSet raise ChangeError {
-  let parts : Array[Section] = []
-  let mut old_length = 0
-  let mut new_length = 0
-  let mut deleted = 0
-  let mut first = ""
-  let mut inserted : StringBuilder? = None
-  let mut replacing = false
-  for section in sections {
-    let (old_step, new_step) = match section {
-      Keep(n) => (n, n)
-      Replace(n, text) => {
-        if validate_text && !is_well_formed_utf16(text) {
-          raise InvalidText
-        }
-        (n, text.length())
-      }
-    }
-    if old_step < 0 ||
-      old_length > @int.MAX_VALUE - old_step ||
-      new_length > @int.MAX_VALUE - new_step {
-      raise InvalidLength
-    }
-    old_length += old_step
-    new_length += new_step
-    match section {
-      Keep(0) | Replace(0, "") => ()
-      Keep(n) => {
-        if replacing {
-          parts.push(
-            Replace(
-              deleted,
-              match inserted {
-                Some(builder) => builder.to_string()
-                None => first
-              },
-            ),
-          )
-          deleted = 0
-          first = ""
-          inserted = None
-          replacing = false
-        }
-        match parts.last() {
-          Some(Keep(before)) => parts[parts.length() - 1] = Keep(before + n)
-          _ => parts.push(Keep(n))
-        }
-      }
-      Replace(n, text) => {
-        replacing = true
-        deleted += n
-        if text != "" {
-          match inserted {
-            Some(builder) => builder.write_string(text)
-            None if first == "" => first = text
-            None => {
-              let builder = StringBuilder()
-              builder..write_string(first).write_string(text)
-              inserted = Some(builder)
-            }
-          }
-        }
-      }
+/// Single-pass normalizing builder for `ChangeSet`.
+/// Maintains strictly alternating, non-empty `Keep` / `Replace` sections on the fly.
+priv struct SectionBuilder {
+  parts : Array[InternalSection]
+  mut old_length : Int32
+  mut new_length : Int32
+  mut deleted : Int32
+  mut inserted : InsertText?
+  mut replacing : Bool
+}
+
+///|
+fn SectionBuilder::new(capacity~ : Int32 = 0) -> SectionBuilder {
+  {
+    parts: Array(capacity~),
+    old_length: 0,
+    new_length: 0,
+    deleted: 0,
+    inserted: None,
+    replacing: false,
+  }
+}
+
+///|
+fn SectionBuilder::flush_replace(self : SectionBuilder) -> Unit {
+  if self.replacing {
+    self.parts.push(Replace(self.deleted, self.inserted))
+    self.deleted = 0
+    self.inserted = None
+    self.replacing = false
+  }
+}
+
+///|
+fn SectionBuilder::push_keep(
+  self : SectionBuilder,
+  n : Int32,
+) -> Unit raise ChangeError {
+  if n < 0 ||
+    self.old_length > @int.MAX_VALUE - n ||
+    self.new_length > @int.MAX_VALUE - n {
+    raise InvalidLength
+  }
+  if n == 0 {
+    return
+  }
+  self.old_length += n
+  self.new_length += n
+  self.flush_replace()
+  match self.parts.last() {
+    Some(Keep(before)) => self.parts[self.parts.length() - 1] = Keep(before + n)
+    _ => self.parts.push(Keep(n))
+  }
+}
+
+///|
+fn SectionBuilder::push_replace(
+  self : SectionBuilder,
+  deleted : Int32,
+  text : InsertText?,
+) -> Unit raise ChangeError {
+  let new_step = opt_text_length(text)
+  if deleted < 0 ||
+    self.old_length > @int.MAX_VALUE - deleted ||
+    self.new_length > @int.MAX_VALUE - new_step {
+    raise InvalidLength
+  }
+  if deleted == 0 && text is None {
+    return
+  }
+  self.old_length += deleted
+  self.new_length += new_step
+  self.replacing = true
+  self.deleted += deleted
+  if text is Some(rope) {
+    self.inserted = match self.inserted {
+      Some(prev) => Some(prev.concat(rope))
+      None => Some(rope)
     }
   }
-  if replacing {
-    parts.push(
-      Replace(
-        deleted,
-        match inserted {
-          Some(builder) => builder.to_string()
-          None => first
-        },
-      ),
-    )
+}
+
+///|
+/// Unchecked fast paths for `compose`, where `old_length` and `new_length` are
+/// already validated by the input `ChangeSet`s.
+fn SectionBuilder::push_keep_unchecked(
+  self : SectionBuilder,
+  n : Int32,
+) -> Unit {
+  if n == 0 {
+    return
   }
-  { old_length, new_length, sections: ReadOnlyArray::from_array(parts), }
+  self.flush_replace()
+  match self.parts.last() {
+    Some(Keep(before)) => self.parts[self.parts.length() - 1] = Keep(before + n)
+    _ => self.parts.push(Keep(n))
+  }
+}
+
+///|
+fn SectionBuilder::push_delete_unchecked(
+  self : SectionBuilder,
+  deleted : Int32,
+) -> Unit {
+  if deleted == 0 {
+    return
+  }
+  self.replacing = true
+  self.deleted += deleted
+}
+
+///|
+fn SectionBuilder::push_insert_unchecked(
+  self : SectionBuilder,
+  rope : InsertText,
+) -> Unit {
+  self.replacing = true
+  self.inserted = match self.inserted {
+    Some(prev) => Some(prev.concat(rope))
+    None => Some(rope)
+  }
+}
+
+///|
+fn SectionBuilder::finish(self : SectionBuilder) -> ChangeSet {
+  self.flush_replace()
+  {
+    old_length: self.old_length,
+    new_length: self.new_length,
+    parts: ReadOnlyArray::from_array(self.parts),
+  }
+}
+
+///|
+fn SectionBuilder::finish_with_lengths(
+  self : SectionBuilder,
+  old_length : Int32,
+  new_length : Int32,
+) -> ChangeSet {
+  self.flush_replace()
+  { old_length, new_length, parts: ReadOnlyArray::from_array(self.parts), }
 }
 
 ///|
@@ -111,7 +171,19 @@ fn normalize_sections(
 pub fn ChangeSet::from_sections(
   sections : ArrayView[Section],
 ) -> ChangeSet raise ChangeError {
-  normalize_sections(sections, validate_text=true)
+  let builder = SectionBuilder::new(capacity=sections.length())
+  for section in sections {
+    match section {
+      Keep(n) => builder.push_keep(n)
+      Replace(n, text) => {
+        if !is_well_formed_utf16(text) {
+          raise InvalidText
+        }
+        builder.push_replace(n, InsertText::from_string(text))
+      }
+    }
+  }
+  builder.finish()
 }
 
 ///|
@@ -121,9 +193,9 @@ pub fn ChangeSet::empty(old_length : Int32) -> ChangeSet raise ChangeError {
     raise InvalidLength
   }
   if old_length == 0 {
-    { old_length: 0, new_length: 0, sections: [], }
+    { old_length: 0, new_length: 0, parts: [], }
   } else {
-    { old_length, new_length: old_length, sections: [Keep(old_length)], }
+    { old_length, new_length: old_length, parts: [Keep(old_length)], }
   }
 }
 
@@ -164,12 +236,11 @@ pub fn ChangeSet::replace(
   if !is_well_formed_utf16(text) {
     raise InvalidText
   }
-  let sections : Array[Section] = [
-    Keep(start),
-    Replace(end - start, text),
-    Keep(old_length - end),
-  ]
-  normalize_sections(sections[:], validate_text=false)
+  let builder = SectionBuilder::new(capacity=3)
+  builder.push_keep(start)
+  builder.push_replace(end - start, InsertText::from_string(text))
+  builder.push_keep(old_length - end)
+  builder.finish()
 }
 
 ///|
@@ -207,19 +278,22 @@ fn build_from_sorted_edits(
       raise Overlapping(index~)
     }
   }
-  let sections : Array[Section] = Array(capacity=normalized.length() * 2 + 1)
+  let builder = SectionBuilder::new(capacity=normalized.length() * 2 + 1)
   let mut cursor = 0
   for edit in normalized {
     if edit.start > cursor {
-      sections.push(Keep(edit.start - cursor))
+      builder.push_keep(edit.start - cursor)
     }
-    sections.push(Replace(edit.end - edit.start, edit.text))
+    builder.push_replace(
+      edit.end - edit.start,
+      InsertText::from_string(edit.text),
+    )
     cursor = edit.end
   }
   if cursor < old_length {
-    sections.push(Keep(old_length - cursor))
+    builder.push_keep(old_length - cursor)
   }
-  normalize_sections(sections[:], validate_text=false)
+  builder.finish()
 }
 
 ///|
@@ -284,25 +358,25 @@ fn build_edits(
 ///|
 /// True when this change set performs no edits.
 pub fn ChangeSet::is_empty(self : ChangeSet) -> Bool {
-  self.sections is ([] | [Keep(_)])
+  self.parts is ([] | [Keep(_)])
 }
 
 ///|
-/// Zero-allocation iterator over original-coordinate `Edit` hunks.
+/// Iterator over original-coordinate `Edit` hunks.
 pub fn ChangeSet::iter(self : ChangeSet) -> Iter[Edit] {
   let mut idx = 0
   let mut cursor = 0
   Iter(() => {
-    while idx < self.sections.length() {
-      let section = self.sections[idx]
+    while idx < self.parts.length() {
+      let part = self.parts[idx]
       idx += 1
-      match section {
+      match part {
         Keep(n) => cursor += n
         Replace(n, text) => {
           let start = cursor
           let end = cursor + n
           cursor = end
-          return Some({ start, end, text, })
+          return Some({ start, end, text: opt_text_to_string(text), })
         }
       }
     }

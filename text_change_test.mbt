@@ -52,7 +52,7 @@ test "ChangeSet sorts unsorted edits, merges adjacent edits, and filters noops" 
   ])
   assert_eq(cs.apply(src), "ABCDEF")
   // All three adjacent replacements normalize into one Replace section.
-  assert_eq(cs.sections, [@text_change.Section::Replace(6, "ABCDEF")])
+  assert_eq(cs.sections(), [@text_change.Section::Replace(6, "ABCDEF")])
 
   // Out-of-bounds noop is still rejected.
   let bad : Result[@text_change.ChangeSet, @text_change.ChangeError] = Ok(
@@ -317,7 +317,7 @@ fn random_change_set(
   let rebuilt = @text_change.ChangeSet(source~, edits=edits[:])
   assert_eq(rebuilt, cs)
   assert_eq(Hash::hash(rebuilt), Hash::hash(cs))
-  assert_eq(@text_change.ChangeSet::from_sections(cs.sections[:]), cs)
+  assert_eq(@text_change.ChangeSet::from_sections(cs.sections()[:]), cs)
   assert_eq(rebuilt.apply(source), expected)
   check_protected_ranges(source, rebuilt, expected)
   (rebuilt, expected)
@@ -422,7 +422,7 @@ test "insertion and replacement at the same offset apply insertion first" {
     { start: 2, end: 2, text: "i", },
   ])
   assert_eq(cs.apply(src), "abiXe")
-  assert_eq(cs.sections, [Keep(2), Replace(2, "iX"), Keep(1)])
+  assert_eq(cs.sections(), [Keep(2), Replace(2, "iX"), Keep(1)])
 
   // A second insertion at the same offset is still a duplicate.
   let dup : Result[@text_change.ChangeSet, @text_change.ChangeError] = Ok(

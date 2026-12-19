@@ -15,7 +15,7 @@ test "normalization loses intermediate boundaries" {
     text="y",
   )
   let ab = a.compose(b)
-  assert_eq(ab.sections, [Replace(1, "xy")])
+  assert_eq(ab.sections(), [Replace(1, "xy")])
   assert_eq(ab.apply("a"), "xy")
   assert_eq(b.project_offset(a.project_offset(0, bias=After), bias=After), 1)
   assert_eq(ab.project_offset(0, bias=After), 0)
@@ -75,7 +75,7 @@ test "ordered JSON and unordered edits" {
   let decoded : @text_change.ChangeSet = @json.from_json({
     "sections": [["replace", 0, "b"], ["replace", 0, "a"]],
   })
-  assert_eq(decoded.sections, [Replace(0, "ba")])
+  assert_eq(decoded.sections(), [Replace(0, "ba")])
   let i : @text_change.Edit = { start: 0, end: 0, text: "i", }
   let r : @text_change.Edit = { start: 0, end: 1, text: "R", }
   let c = @text_change.ChangeSet(source="a", edits=[i, r])
@@ -93,7 +93,7 @@ test "range affinity and collapse" {
     { start: 0, end: 1, text: "A", },
     { start: 1, end: 2, text: "B", },
   ])
-  assert_eq(c.sections, [Replace(2, "AB")])
+  assert_eq(c.sections(), [Replace(2, "AB")])
   assert_eq(c.project_range(0, 1), (0, 0))
   assert_eq(c.project_range(1, 2), (2, 2))
   assert_eq(c.project_range(1, 1, start_bias=Before, end_bias=After), (0, 2))
@@ -129,7 +129,7 @@ test "insertions merged at either replacement edge follow replacement affinity" 
       { start: p, end: p, text: "i", },
     ])
     let text = if p == 0 { "iX" } else { "Xi" }
-    assert_eq(c.sections, [Replace(1, text), Keep(1)])
+    assert_eq(c.sections(), [Replace(1, text), Keep(1)])
     let expected = if p == 0 { 0 } else { 2 }
     assert_eq(c.project_offset(p, bias=Before), expected)
     assert_eq(c.project_offset(p, bias=After), expected)
