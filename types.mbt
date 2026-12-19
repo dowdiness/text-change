@@ -7,6 +7,29 @@ pub(all) enum Section {
 }
 
 ///|
+#derive(Eq, Hash)
+priv enum InternalSection {
+  Keep(Int32)
+  Replace(Int32, InsertText?)
+}
+
+///|
+fn opt_text_length(text : InsertText?) -> Int32 {
+  match text {
+    Some(rope) => rope.length()
+    None => 0
+  }
+}
+
+///|
+fn opt_text_to_string(text : InsertText?) -> String {
+  match text {
+    Some(rope) => rope.to_string()
+    None => ""
+  }
+}
+
+///|
 /// One half-open UTF-16 range replacement `[start, end)` -> `text`
 /// in the original document's coordinate space.
 #derive(Eq, Hash, Compare, @debug.Debug)
@@ -85,25 +108,52 @@ pub impl Show for ChangeError with fn output(self, logger) {
 /// - No `Keep(0)` or `Replace(0, "")` sections
 /// - Strictly alternating `Keep` and `Replace` sections
 /// - Every inserted string is well-formed UTF-16
-#derive(Eq, Hash, @debug.Debug)
+///
+/// `old_length` and `new_length` are O(1) read-only fields on this abstract type;
+/// inserted text is stored internally as a persistent balanced rope of `StringView`
+/// leaves so `compose`, `apply`, `invert`, and projections stay zero-copy across
+/// JS, Wasm, and Native targets. Call `sections()` to materialize flat `Section`s.
+#derive(Eq, Hash)
 pub struct ChangeSet {
   old_length : Int32
   new_length : Int32
-  sections : ReadOnlyArray[Section]
+  priv parts : ReadOnlyArray[InternalSection]
+}
+
+///|
+/// Materialize the normalized left-to-right `Keep` / `Replace` sections.
+pub fn ChangeSet::sections(self : ChangeSet) -> ReadOnlyArray[Section] {
+  ReadOnlyArray::from_array(
+    Array::makei(self.parts.length(), i => {
+      match self.parts[i] {
+        Keep(n) => Section::Keep(n)
+        Replace(n, text) => Section::Replace(n, opt_text_to_string(text))
+      }
+    }),
+  )
+}
+
+///|
+pub impl @debug.Debug for ChangeSet with fn to_repr(self) {
+  @debug.Repr::record({
+    "old_length": @debug.Repr(self.old_length),
+    "new_length": @debug.Repr(self.new_length),
+    "sections": @debug.Repr(self.sections()),
+  })
 }
 
 ///|
 pub impl Show for ChangeSet with fn output(self, logger) {
   logger.write_string("ChangeSet(\{self.old_length}->\{self.new_length}: [")
-  for i, section in self.sections {
+  for i, part in self.parts {
     if i > 0 {
       logger.write_string(", ")
     }
-    match section {
+    match part {
       Keep(n) => logger.write_string("Keep(\{n})")
       Replace(n, text) => {
         logger.write_string("Replace(\{n}, ")
-        Show::output(text, logger)
+        Show::output(opt_text_to_string(text), logger)
         logger.write_string(")")
       }
     }
@@ -186,8 +236,12 @@ pub impl @json.FromJson for Section with fn from_json(json, path) -> Section rai
 
 ///|
 pub impl @json.ToJson for ChangeSet with fn to_json(self) -> Json {
-  let sections : Array[Json] = Array::makei(self.sections.length(), i => {
-    @json.ToJson::to_json(self.sections[i])
+  let sections : Array[Json] = Array::makei(self.parts.length(), i => {
+    match self.parts[i] {
+      Keep(n) => @json.ToJson::to_json(Section::Keep(n))
+      Replace(n, text) =>
+        @json.ToJson::to_json(Section::Replace(n, opt_text_to_string(text)))
+    }
   })
   { "sections": Json::array(sections) }
 }

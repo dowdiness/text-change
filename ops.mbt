@@ -6,8 +6,7 @@ fn is_valid_utf16_boundary(source : StringView, offset : Int32) -> Bool {
   if offset == 0 || offset == source.length() {
     return true
   }
-  let unit = source[offset].to_int()
-  !(unit >= 0xDC00 && unit <= 0xDFFF)
+  !source.unsafe_get(offset).is_trailing_surrogate()
 }
 
 ///|
@@ -26,31 +25,24 @@ pub fn ChangeSet::apply(
     return source.to_owned()
   }
   let builder = StringBuilder(capacity=self.new_length)
-  for section in self.sections; cursor = 0 {
-    match section {
+  for part in self.parts; cursor = 0 {
+    match part {
       Keep(n) => {
         let next = cursor + n
-        guard is_valid_utf16_boundary(source, cursor) else {
-          raise InvalidBoundary(offset=cursor)
-        }
         guard is_valid_utf16_boundary(source, next) else {
           raise InvalidBoundary(offset=next)
         }
-        guard source.get_view(start=cursor, end=next) is Some(view) else {
-          raise InvalidBoundary(offset=cursor)
-        }
-        builder.write_stringview(view)
+        builder.write_view(source.unsafe_view(start=cursor, end=next))
         continue next
       }
       Replace(n, text) => {
         let next = cursor + n
-        guard is_valid_utf16_boundary(source, cursor) else {
-          raise InvalidBoundary(offset=cursor)
-        }
         guard is_valid_utf16_boundary(source, next) else {
           raise InvalidBoundary(offset=next)
         }
-        builder.write_string(text)
+        if text is Some(rope) {
+          rope.write_to(builder)
+        }
         continue next
       }
     }
@@ -60,7 +52,11 @@ pub fn ChangeSet::apply(
 }
 
 ///|
-/// Compute the inverse `ChangeSet` (`B -> A`) given the original `source` (`A`).
+/// Compute the inverse `ChangeSet` given the original `source` text, so that
+/// `cs.invert(source).apply(cs.apply(source)) == source`.
+///
+/// Raises `LengthMismatch` if `source.length() != self.old_length`, or
+/// `InvalidBoundary` if any deleted boundary splits a UTF-16 surrogate pair.
 pub fn ChangeSet::invert(
   self : ChangeSet,
   source : StringView,
@@ -71,14 +67,13 @@ pub fn ChangeSet::invert(
   if self.is_empty() {
     return self
   }
-  let inv_sections : Array[Section] = Array(capacity=self.sections.length())
-  for section in self.sections; cursor = 0 {
-    match section {
+  let inv_sections : Array[InternalSection] = Array(
+    capacity=self.parts.length(),
+  )
+  for part in self.parts; cursor = 0 {
+    match part {
       Keep(n) => {
         let next = cursor + n
-        guard is_valid_utf16_boundary(source, cursor) else {
-          raise InvalidBoundary(offset=cursor)
-        }
         guard is_valid_utf16_boundary(source, next) else {
           raise InvalidBoundary(offset=next)
         }
@@ -87,35 +82,22 @@ pub fn ChangeSet::invert(
       }
       Replace(n, text) => {
         let next = cursor + n
-        guard is_valid_utf16_boundary(source, cursor) else {
-          raise InvalidBoundary(offset=cursor)
-        }
         guard is_valid_utf16_boundary(source, next) else {
           raise InvalidBoundary(offset=next)
         }
-        guard source.get_view(start=cursor, end=next) is Some(deleted) else {
-          raise InvalidBoundary(offset=cursor)
-        }
-        inv_sections.push(Replace(text.length(), deleted.to_owned()))
+        let deleted = InsertText::from_view(
+          source.unsafe_view(start=cursor, end=next),
+        )
+        inv_sections.push(Replace(opt_text_length(text), deleted))
         continue next
       }
     }
   } nobreak {
-    normalize_sections(inv_sections[:], validate_text=false)
-  }
-}
-
-///|
-priv enum ChangePiece {
-  Original(Int32, Int32)
-  Inserted(StringView)
-}
-
-///|
-fn ChangePiece::length(self : ChangePiece) -> Int32 {
-  match self {
-    Original(start, end) => end - start
-    Inserted(view) => view.length()
+    {
+      old_length: self.new_length,
+      new_length: self.old_length,
+      parts: ReadOnlyArray::from_array(inv_sections),
+    }
   }
 }
 
@@ -126,8 +108,10 @@ fn ChangePiece::length(self : ChangePiece) -> Int32 {
 /// Merging adjacent replacements can erase position boundaries. Project
 /// through each change in order to track historical positions.
 ///
-/// Walks section boundaries without scanning unchanged text, and uses
-/// zero-copy `StringView` slicing with strict UTF-16 surrogate boundary checks.
+/// Streams `self` and `next` in a single pass into `SectionBuilder` without
+/// intermediate arrays, composes inserted text via persistent balanced
+/// `StringView` ropes in O(log K), and checks UTF-16 surrogate boundaries at
+/// every split point.
 pub fn ChangeSet::compose(
   self : ChangeSet,
   next : ChangeSet,
@@ -141,83 +125,73 @@ pub fn ChangeSet::compose(
   if next.is_empty() {
     return self
   }
-  let pieces : Array[ChangePiece] = []
-  let mut position = 0
-  for section in self.sections {
-    match section {
-      Keep(n) => {
-        pieces.push(Original(position, position + n))
-        position += n
-      }
-      Replace(n, text) => {
-        if text != "" {
-          pieces.push(Inserted(text[:]))
-        }
-        position += n
-      }
-    }
-  }
-  let result : Array[ChangePiece] = []
-  let mut index = 0
+  let builder = SectionBuilder::new(
+    capacity=self.parts.length() + next.parts.length(),
+  )
+  let mut idx = 0
+  let mut orig_pos = 0
   let mut offset = 0
   let mut consumed = 0
-  for section in next.sections {
-    let (amount, keep) = match section {
+  let mut emitted_orig = 0
+  for part in next.parts {
+    let (amount, keep) = match part {
       Keep(n) => (n, true)
       Replace(n, text) => {
-        if text != "" {
-          result.push(Inserted(text[:]))
+        if text is Some(rope) {
+          builder.push_insert_unchecked(rope)
         }
         (n, false)
       }
     }
     let mut remaining = amount
     while remaining > 0 {
-      let piece = pieces[index]
-      let take = remaining.min(piece.length() - offset)
-      match piece {
-        Original(start, _) =>
+      match self.parts[idx] {
+        Replace(del, None) => {
+          orig_pos += del
+          idx += 1
+        }
+        Keep(n) => {
+          let take = remaining.min(n - offset)
           if keep {
-            result.push(Original(start + offset, start + offset + take))
+            let start = orig_pos + offset
+            if start > emitted_orig {
+              builder.push_delete_unchecked(start - emitted_orig)
+            }
+            builder.push_keep_unchecked(take)
+            emitted_orig = start + take
           }
-        Inserted(view) => {
+          consumed += take
+          remaining -= take
+          offset += take
+          if offset == n {
+            orig_pos += n
+            idx += 1
+            offset = 0
+          }
+        }
+        Replace(del, Some(text)) => {
+          let take = remaining.min(text.length() - offset)
           let end = offset + take
-          guard is_valid_utf16_boundary(view, end) else {
+          guard text.is_valid_utf16_boundary(end) else {
             raise InvalidBoundary(offset=consumed + take)
           }
           if keep {
-            guard view.get_view(start=offset, end~) is Some(slice) else {
-              raise InvalidBoundary(offset=consumed + take)
-            }
-            result.push(Inserted(slice))
+            builder.push_insert_unchecked(text.slice(offset, end))
+          }
+          consumed += take
+          remaining -= take
+          offset += take
+          if offset == text.length() {
+            orig_pos += del
+            idx += 1
+            offset = 0
           }
         }
       }
-      consumed += take
-      remaining -= take
-      offset += take
-      if offset == piece.length() {
-        index += 1
-        offset = 0
-      }
     }
   }
-  let sections : Array[Section] = []
-  let mut original = 0
-  for piece in result {
-    match piece {
-      Original(start, end) => {
-        if start > original {
-          sections.push(Replace(start - original, ""))
-        }
-        sections.push(Keep(end - start))
-        original = end
-      }
-      Inserted(view) => sections.push(Replace(0, view.to_owned()))
-    }
+  if emitted_orig < self.old_length {
+    builder.push_delete_unchecked(self.old_length - emitted_orig)
   }
-  if original < self.old_length {
-    sections.push(Replace(self.old_length - original, ""))
-  }
-  normalize_sections(sections[:], validate_text=false)
+  builder.finish_with_lengths(self.old_length, next.new_length)
 }
