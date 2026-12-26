@@ -1,8 +1,11 @@
 ///|
-fn is_well_formed_utf16(text : String) -> Bool {
-  let len = text.length()
-  let mut index = 0
-  while index + 4 <= len {
+fn is_well_formed_utf16_range(
+  text : String,
+  start : Int32,
+  end : Int32,
+) -> Bool {
+  let mut index = start
+  while index + 4 <= end {
     let combined = text.unsafe_get(index).to_int() |
       text.unsafe_get(index + 1).to_int() |
       text.unsafe_get(index + 2).to_int() |
@@ -11,11 +14,11 @@ fn is_well_formed_utf16(text : String) -> Bool {
       index += 4
       continue
     }
-    let end = index + 4
-    while index < end {
+    let chunk_end = index + 4
+    while index < chunk_end {
       let unit = text.unsafe_get(index)
       if (unit.to_int() & 0xF800) == 0xD800 {
-        if !unit.is_leading_surrogate() || index + 1 >= len {
+        if !unit.is_leading_surrogate() || index + 1 >= end {
           return false
         }
         if !text.unsafe_get(index + 1).is_trailing_surrogate() {
@@ -27,10 +30,10 @@ fn is_well_formed_utf16(text : String) -> Bool {
       }
     }
   }
-  while index < len {
+  while index < end {
     let unit = text.unsafe_get(index)
     if (unit.to_int() & 0xF800) == 0xD800 {
-      if !unit.is_leading_surrogate() || index + 1 >= len {
+      if !unit.is_leading_surrogate() || index + 1 >= end {
         return false
       }
       if !text.unsafe_get(index + 1).is_trailing_surrogate() {
@@ -42,6 +45,11 @@ fn is_well_formed_utf16(text : String) -> Bool {
     }
   }
   true
+}
+
+///|
+fn is_well_formed_utf16(text : String) -> Bool {
+  is_well_formed_utf16_range(text, 0, text.length())
 }
 
 ///|

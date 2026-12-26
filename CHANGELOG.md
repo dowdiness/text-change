@@ -5,6 +5,11 @@ All notable changes to `dowdiness/text_change` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `ChangeSet::diff(old_source : StringView, next_source : StringView) -> ChangeSet raise ChangeError` for computing a minimal single-range, UTF-16-safe `ChangeSet` with an O(1) physical-equality fast path, surrogate-pair boundary clamping, unpaired-surrogate rejection, target-tuned prefix/suffix scanning (incremental-window binary search on JS; zero-allocation linear scan on Wasm, Wasm-GC, and Native), and benchmarks (`diff_bench_wbtest.mbt`).
+
 ## [0.2.0] - 2026-12-19
 
 ### Changed
