@@ -7,3 +7,7 @@ import {
 import {
   "moonbitlang/core/bench",
 } for "wbtest"
+
+options(
+  targets: { "diff_js.mbt": [ "js" ], "diff_linear.mbt": [ "not", "js" ] },
+)

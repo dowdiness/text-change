@@ -1,8 +1,11 @@
 ///|
-fn is_well_formed_utf16(text : String) -> Bool {
-  let len = text.length()
-  let mut index = 0
-  while index + 4 <= len {
+fn is_well_formed_utf16_range(
+  text : String,
+  start : Int32,
+  end : Int32,
+) -> Bool {
+  let mut index = start
+  while index + 4 <= end {
     let combined = text.unsafe_get(index).to_int() |
       text.unsafe_get(index + 1).to_int() |
       text.unsafe_get(index + 2).to_int() |
@@ -11,11 +14,11 @@ fn is_well_formed_utf16(text : String) -> Bool {
       index += 4
       continue
     }
-    let end = index + 4
-    while index < end {
+    let chunk_end = index + 4
+    while index < chunk_end {
       let unit = text.unsafe_get(index)
       if (unit.to_int() & 0xF800) == 0xD800 {
-        if !unit.is_leading_surrogate() || index + 1 >= len {
+        if !unit.is_leading_surrogate() || index + 1 >= end {
           return false
         }
         if !text.unsafe_get(index + 1).is_trailing_surrogate() {
@@ -27,10 +30,10 @@ fn is_well_formed_utf16(text : String) -> Bool {
       }
     }
   }
-  while index < len {
+  while index < end {
     let unit = text.unsafe_get(index)
     if (unit.to_int() & 0xF800) == 0xD800 {
-      if !unit.is_leading_surrogate() || index + 1 >= len {
+      if !unit.is_leading_surrogate() || index + 1 >= end {
         return false
       }
       if !text.unsafe_get(index + 1).is_trailing_surrogate() {
@@ -42,6 +45,20 @@ fn is_well_formed_utf16(text : String) -> Bool {
     }
   }
   true
+}
+
+///|
+fn is_well_formed_utf16(text : String) -> Bool {
+  is_well_formed_utf16_range(text, 0, text.length())
+}
+
+///|
+fn empty_unchecked(length : Int32) -> ChangeSet {
+  if length == 0 {
+    { old_length: 0, new_length: 0, parts: [], }
+  } else {
+    { old_length: length, new_length: length, parts: [Keep(length)], }
+  }
 }
 
 ///|
@@ -234,11 +251,7 @@ pub fn ChangeSet::empty(old_length : Int32) -> ChangeSet raise ChangeError {
   if old_length < 0 {
     raise InvalidLength
   }
-  if old_length == 0 {
-    { old_length: 0, new_length: 0, parts: [], }
-  } else {
-    { old_length, new_length: old_length, parts: [Keep(old_length)], }
-  }
+  empty_unchecked(old_length)
 }
 
 ///|
@@ -286,11 +299,7 @@ pub fn ChangeSet::replace(
   }
   let new_length = kept + inserted_len
   if deleted == 0 && inserted_len == 0 {
-    return if old_length == 0 {
-      { old_length: 0, new_length: 0, parts: [], }
-    } else {
-      { old_length, new_length: old_length, parts: [Keep(old_length)], }
-    }
+    return empty_unchecked(old_length)
   }
   let parts : Array[InternalSection] = Array(capacity=3)
   if start > 0 {

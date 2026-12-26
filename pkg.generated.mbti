@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "dowdiness/text_change"
 
 import {
@@ -52,6 +52,7 @@ pub fn ChangeSet::ChangeSet(source~ : StringView, edits~ : ArrayView[Edit]) -> S
 pub fn ChangeSet::apply(Self, StringView) -> String raise ChangeError
 pub fn ChangeSet::compose(Self, Self) -> Self raise ChangeError
 pub fn ChangeSet::delete(old_length~ : Int32, start~ : Int32, end~ : Int32) -> Self raise ChangeError
+pub fn ChangeSet::diff(StringView, StringView) -> Self raise ChangeError
 pub fn ChangeSet::empty(Int32) -> Self raise ChangeError
 pub fn ChangeSet::equal(Self, Self) -> Bool
 pub fn ChangeSet::from_sections(ArrayView[Section]) -> Self raise ChangeError

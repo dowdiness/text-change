@@ -30,6 +30,10 @@ test "create, apply, compose, and undo" {
 
   // Invert against the original text to get an exact undo change.
   assert_eq(combined.invert(source).apply("// sub = 440Hz"), source)
+
+  // Or compute a minimal UTF-16-safe single-range diff from two full strings.
+  let diff = @text_change.ChangeSet::diff(source, "osc = 440Hz")
+  assert_eq(diff.sections(), [Keep(6), Replace(2, "44"), Keep(3)])
 }
 ```
 
@@ -40,6 +44,7 @@ Pick the constructor that matches what you have on hand:
 | Constructor | Best for | What it checks |
 | --- | --- | --- |
 | `ChangeSet(source~, edits~)` | **Default choice** whenever you have the source text | Bounds, UTF-16 surrogate boundaries on every edit (even no-ops), malformed inserted UTF-16, overlaps, and duplicate insertions |
+| `ChangeSet::diff(old, next)` | Turning two whole strings (e.g. FFI / controlled inputs) into a minimal single-range edit | Clamps prefix/suffix so UTF-16 surrogate pairs are never split; rejects unpaired surrogates in the replacement span |
 | `without_source(old_length~, edits~)`<br>`insert` / `delete` / `replace` / `replace_all` | When you only know the document length | Same edit rules as above, without checking original surrogate boundaries until `apply` / `invert` |
 | `from_sections(sections)`<br>`@json.from_json(json)` | Ordered `Keep` / `Replace` streams (e.g. CRDTs, serialization) | Non-negative lengths, overflow, and well-formed inserted UTF-16; adjacent insertions concatenate in stream order |
 
