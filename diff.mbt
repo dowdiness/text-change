@@ -1,13 +1,4 @@
 ///|
-fn empty_unchecked(length : Int32) -> ChangeSet {
-  if length == 0 {
-    { old_length: 0, new_length: 0, parts: [], }
-  } else {
-    { old_length: length, new_length: length, parts: [Keep(length)], }
-  }
-}
-
-///|
 /// Compute a minimal single-range, UTF-16-safe `ChangeSet` transforming
 /// `old_source` into `next_source`.
 ///
@@ -38,17 +29,8 @@ pub fn ChangeSet::diff(
   if prefix == old_len && prefix == next_len {
     return empty_unchecked(old_len)
   }
-  while prefix > 0 &&
-        (
-          (
-            prefix < old_len &&
-            old_data.unsafe_get(old_base + prefix).is_trailing_surrogate()
-          ) ||
-          (
-            prefix < next_len &&
-            next_data.unsafe_get(next_base + prefix).is_trailing_surrogate()
-          )
-        ) {
+  while !is_valid_utf16_boundary(old_source, prefix) ||
+        !is_valid_utf16_boundary(next_source, prefix) {
     prefix -= 1
   }
   let max_suffix = min_len - prefix
@@ -59,8 +41,8 @@ pub fn ChangeSet::diff(
     next_base + next_len,
     max_suffix,
   )
-  while suffix > 0 &&
-        old_data.unsafe_get(old_base + old_len - suffix).is_trailing_surrogate() {
+  while !is_valid_utf16_boundary(old_source, old_len - suffix) ||
+        !is_valid_utf16_boundary(next_source, next_len - suffix) {
     suffix -= 1
   }
   let ins_start = next_base + prefix

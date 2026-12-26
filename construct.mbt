@@ -53,6 +53,15 @@ fn is_well_formed_utf16(text : String) -> Bool {
 }
 
 ///|
+fn empty_unchecked(length : Int32) -> ChangeSet {
+  if length == 0 {
+    { old_length: 0, new_length: 0, parts: [], }
+  } else {
+    { old_length: length, new_length: length, parts: [Keep(length)], }
+  }
+}
+
+///|
 /// Single-pass normalizing builder for `ChangeSet`.
 /// Maintains strictly alternating, non-empty `Keep` / `Replace` sections on the fly.
 priv struct SectionBuilder {
@@ -242,11 +251,7 @@ pub fn ChangeSet::empty(old_length : Int32) -> ChangeSet raise ChangeError {
   if old_length < 0 {
     raise InvalidLength
   }
-  if old_length == 0 {
-    { old_length: 0, new_length: 0, parts: [], }
-  } else {
-    { old_length, new_length: old_length, parts: [Keep(old_length)], }
-  }
+  empty_unchecked(old_length)
 }
 
 ///|
@@ -294,11 +299,7 @@ pub fn ChangeSet::replace(
   }
   let new_length = kept + inserted_len
   if deleted == 0 && inserted_len == 0 {
-    return if old_length == 0 {
-      { old_length: 0, new_length: 0, parts: [], }
-    } else {
-      { old_length, new_length: old_length, parts: [Keep(old_length)], }
-    }
+    return empty_unchecked(old_length)
   }
   let parts : Array[InternalSection] = Array(capacity=3)
   if start > 0 {
